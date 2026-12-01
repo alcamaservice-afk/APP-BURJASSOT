@@ -343,6 +343,12 @@ body {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  transition: var(--transition);
+}
+
+.tab-metrics-bar.is-filtered .sub-metric-card {
+  border-color: rgba(200, 90, 50, 0.45);
+  background: linear-gradient(180deg, #FFF7F3 0%, #FFFFFF 100%);
 }
 
 .sub-metric-label {
