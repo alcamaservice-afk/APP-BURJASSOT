@@ -344,14 +344,14 @@
     return Number.isFinite(t) ? t : 0;
   }
   // Unisce due liste per ID: tiene tutto, e se un elemento esiste in entrambe vince il piu' recente.
-  // Gli ID "bloccati" (cancellati) vengono esclusi. NON elimina mai nulla per il solo fatto che manca.
+  // Gli ID locali bloccati (cancellati) vengono esclusi. I dati remoti del foglio attivo entrano sempre.
   function mergeById(local, remote, blocked) {
     const out = new Map();
     (local || []).forEach(o => { if (o && o.id && !blocked.has(o.id)) out.set(o.id, o); });
     (remote || []).forEach(r => {
-      if (!r || !r.id || blocked.has(r.id)) return;
+      if (!r || !r.id) return;
       const l = out.get(r.id);
-      if (!l || tsOf(r) > tsOf(l)) out.set(r.id, r);
+      if (!l || tsOf(r) >= tsOf(l)) out.set(r.id, r);
     });
     return Array.from(out.values());
   }
@@ -385,8 +385,27 @@
       if (data && data.status === 'success') {
         let changed = false;
 
-        // ID eliminati definitivamente sul foglio (cestino), tranne quelli che sto ripristinando io
+        // ID eliminati definitivamente sul foglio (cestino)
         const serverDeleted = new Set((data.deletedIds || []).map(String));
+
+        // Qualsiasi elemento presente nel foglio Google (remote) è VIVO e non deve essere bloccato!
+        const liveRemoteIds = new Set([
+          ...(data.items || []).map(i => i.id),
+          ...(data.works || []).map(w => w.id),
+          ...(data.financings || []).map(f => f.id)
+        ]);
+
+        liveRemoteIds.forEach(id => {
+          if (id) {
+            tombstones.delete(id);
+            if (serverDeleted.has(id)) {
+              serverDeleted.delete(id);
+              undeleteQueue.add(id);
+              needsPush = true;
+            }
+          }
+        });
+
         const blocked = new Set(tombstones);
         serverDeleted.forEach(id => { if (!undeleteQueue.has(id)) blocked.add(id); });
 
@@ -536,10 +555,8 @@
     updateWorkerFilterOptions();
     renderGlobalAccounting();
     if (currentTab === 'materials') {
-      renderMaterialsSubmetrics();
       renderMaterialsList();
     } else if (currentTab === 'works') {
-      renderWorksSubmetrics();
       renderWorksList();
     } else {
       renderFinancingsSubmetrics();
@@ -649,10 +666,12 @@
     elements.badgeFinancingsCount.textContent = financings.length;
   }
 
-  // Submetriche Materiali
-  function renderMaterialsSubmetrics() {
+  // Submetriche Materiali (calcolate sui risultati filtrati attivi)
+  function renderMaterialsSubmetrics(filteredList) {
+    const list = Array.isArray(filteredList) ? filteredList : getFilteredMaterials();
+    const isFiltered = hasActiveMaterialsFilters();
     let matTotal = 0, matPaid = 0, matFinanced = 0;
-    items.forEach(it => {
+    list.forEach(it => {
       const cost = (Number(it.price) || 0) * (Number(it.quantity) || 1);
       matTotal += cost;
       if (it.paymentStatus === 'paid_cash') matPaid += cost;
@@ -660,15 +679,22 @@
     });
 
     elements.statMatTotal.textContent = formatCurrency(matTotal);
-    elements.statMatCount.textContent = `${items.length} articoli`;
+    elements.statMatCount.textContent = isFiltered
+      ? `${list.length} di ${items.length} articoli (filtrati)`
+      : `${items.length} articoli`;
     elements.statMatPaid.textContent = formatCurrency(matPaid);
     elements.statMatFinanced.textContent = formatCurrency(matFinanced);
+    if (elements.submetricsMaterials) {
+      elements.submetricsMaterials.classList.toggle('is-filtered', isFiltered);
+    }
   }
 
-  // Submetriche Lavori
-  function renderWorksSubmetrics() {
+  // Submetriche Lavori (calcolate sui risultati filtrati attivi)
+  function renderWorksSubmetrics(filteredList) {
+    const list = Array.isArray(filteredList) ? filteredList : getFilteredWorks();
+    const isFiltered = hasActiveWorksFilters();
     let worksTotal = 0, worksPaid = 0, worksDue = 0;
-    works.forEach(w => {
+    list.forEach(w => {
       const conc = Number(w.totalPrice) || 0;
       const pag = Number(w.paidAmount) || 0;
       worksTotal += conc;
@@ -677,9 +703,14 @@
     });
 
     elements.statWorksTotal.textContent = formatCurrency(worksTotal);
-    elements.statWorksCount.textContent = `${works.length} interventi`;
+    elements.statWorksCount.textContent = isFiltered
+      ? `${list.length} di ${works.length} interventi (filtrati)`
+      : `${works.length} interventi`;
     elements.statWorksPaid.textContent = formatCurrency(worksPaid);
     elements.statWorksDue.textContent = formatCurrency(worksDue);
+    if (elements.submetricsWorks) {
+      elements.submetricsWorks.classList.toggle('is-filtered', isFiltered);
+    }
   }
 
   // Submetriche Finanziamenti
@@ -726,7 +757,13 @@
     opts += '<option value="Altro">Altro negozio</option>';
 
     elements.filterStore.innerHTML = opts;
-    elements.filterStore.value = currentVal || 'all';
+    const validStore = Array.from(elements.filterStore.options).some(o => o.value === currentVal);
+    if (validStore) {
+      elements.filterStore.value = currentVal;
+    } else {
+      elements.filterStore.value = 'all';
+      currentFilterStore = 'all';
+    }
   }
 
   function updateWorkerFilterOptions() {
@@ -752,30 +789,35 @@
     }
   }
 
+  function hasActiveMaterialsFilters() {
+    return (currentFilterRoom !== 'all') ||
+           (currentFilterStore !== 'all') ||
+           (currentFilterPayment !== 'all') ||
+           (currentFilterPriority !== 'all') ||
+           (currentFilterPriceRange !== 'all') ||
+           (currentFilterStatus !== 'all') ||
+           (currentSearchQuery !== '');
+  }
+
+  function hasActiveWorksFilters() {
+    return (currentWorksStatus !== 'all') ||
+           (currentWorksDue !== 'all') ||
+           (currentWorksWorker !== 'all') ||
+           (currentWorksSearchQuery !== '');
+  }
+
   function updateResetButtonsVisibility() {
     if (elements.btnResetFiltersMat) {
-      const hasActiveMat = (currentFilterRoom !== 'all') || 
-                           (currentFilterStore !== 'all') || 
-                           (currentFilterPayment !== 'all') || 
-                           (currentFilterPriority !== 'all') || 
-                           (currentFilterPriceRange !== 'all') || 
-                           (currentFilterStatus !== 'all') || 
-                           (currentSearchQuery !== '');
-      elements.btnResetFiltersMat.style.display = hasActiveMat ? 'inline-flex' : 'none';
+      elements.btnResetFiltersMat.style.display = hasActiveMaterialsFilters() ? 'inline-flex' : 'none';
     }
 
     if (elements.btnResetFiltersWorks) {
-      const hasActiveWorks = (currentWorksStatus !== 'all') || 
-                             (currentWorksDue !== 'all') || 
-                             (currentWorksWorker !== 'all') || 
-                             (currentWorksSearchQuery !== '');
-      elements.btnResetFiltersWorks.style.display = hasActiveWorks ? 'inline-flex' : 'none';
+      elements.btnResetFiltersWorks.style.display = hasActiveWorksFilters() ? 'inline-flex' : 'none';
     }
   }
 
-  function renderMaterialsList() {
-    updateResetButtonsVisibility();
-    let filtered = items.filter(item => {
+  function getFilteredMaterials() {
+    return items.filter(item => {
       // 1. Stanza / Zona
       if (currentFilterRoom !== 'all') {
         if ((item.room || '').toLowerCase() !== currentFilterRoom.toLowerCase()) return false;
@@ -818,6 +860,12 @@
       }
       return true;
     });
+  }
+
+  function renderMaterialsList() {
+    updateResetButtonsVisibility();
+    const filtered = getFilteredMaterials();
+    renderMaterialsSubmetrics(filtered);
 
     // Ordinamento Materiali
     filtered.sort((a, b) => {
@@ -953,9 +1001,8 @@
   }
 
   // --- RENDER LISTA LAVORI ---
-  function renderWorksList() {
-    updateResetButtonsVisibility();
-    let filtered = works.filter(w => {
+  function getFilteredWorks() {
+    return works.filter(w => {
       // 1. Stato avanzamento
       if (currentWorksStatus !== 'all' && w.status !== currentWorksStatus) return false;
 
@@ -981,6 +1028,12 @@
       }
       return true;
     });
+  }
+
+  function renderWorksList() {
+    updateResetButtonsVisibility();
+    const filtered = getFilteredWorks();
+    renderWorksSubmetrics(filtered);
 
     // Ordinamento Lavori
     filtered.sort((a, b) => {
@@ -2241,7 +2294,7 @@
   function setupPWA() {
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=5.6').then((reg) => {
+        navigator.serviceWorker.register('./sw.js?v=5.8').then((reg) => {
           reg.update(); // Forza l'aggiornamento immediato del service worker
         }).catch(() => {});
       });
