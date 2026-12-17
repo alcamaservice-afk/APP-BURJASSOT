@@ -31,7 +31,7 @@
   let dirty = false;               // true = ci sono modifiche locali non ancora confermate dal foglio
   let changeCounter = 0;
   let hasPulledOnce = false;       // non si invia nulla al foglio prima di aver letto il foglio almeno una volta
-  let currentTab = 'materials'; // 'materials' | 'works' | 'financings'
+  let currentTab = 'materials'; // 'materials' | 'works' | 'purchase' | 'financings'
 
   // Filtri Materiali
   let currentFilterRoom = 'all';
@@ -49,6 +49,12 @@
   let currentWorksDue = 'all';
   let currentWorksWorker = 'all';
   let currentWorksSort = 'due-desc';
+
+  // Filtri Spese Compravendita
+  let currentPurchaseSearchQuery = '';
+  let currentPurchaseStore = 'all';
+  let currentPurchasePayment = 'all';
+  let currentPurchaseSort = 'price-desc';
 
   // Stato sincronizzazione e UI
   let isPushing = false;
@@ -78,12 +84,14 @@
     statGlobalPaidCash: document.getElementById('stat-global-paid-cash'),
     statGlobalRemainCash: document.getElementById('stat-global-remain-cash'),
 
-    // 3 Tab
+    // 4 Tab
     tabMaterials: document.getElementById('tab-materials'),
     tabWorks: document.getElementById('tab-works'),
+    tabPurchase: document.getElementById('tab-purchase'),
     tabFinancings: document.getElementById('tab-financings'),
     badgeMaterialsCount: document.getElementById('badge-materials-count'),
     badgeWorksCount: document.getElementById('badge-works-count'),
+    badgePurchaseCount: document.getElementById('badge-purchase-count'),
     badgeFinancingsCount: document.getElementById('badge-financings-count'),
 
     // Submetriche
@@ -99,6 +107,12 @@
     statWorksPaid: document.getElementById('stat-works-paid'),
     statWorksDue: document.getElementById('stat-works-due'),
 
+    submetricsPurchase: document.getElementById('submetrics-purchase'),
+    statPurchaseTotal: document.getElementById('stat-purchase-total'),
+    statPurchaseCount: document.getElementById('stat-purchase-count'),
+    statPurchasePaid: document.getElementById('stat-purchase-paid'),
+    statPurchaseDue: document.getElementById('stat-purchase-due'),
+
     submetricsFinancings: document.getElementById('submetrics-financings'),
     statFinTotal: document.getElementById('stat-fin-total'),
     statFinPlansCount: document.getElementById('stat-fin-plans-count'),
@@ -108,6 +122,7 @@
     // Filtri
     filtersMaterialsSection: document.getElementById('filters-materials-section'),
     filtersWorksSection: document.getElementById('filters-works-section'),
+    filtersPurchaseSection: document.getElementById('filters-purchase-section'),
     filtersFinancingsSection: document.getElementById('filters-financings-section'),
     btnCreateFinTop: document.getElementById('btn-create-fin-top'),
 
@@ -132,9 +147,18 @@
     sortWorks: document.getElementById('sort-works'),
     btnResetFiltersWorks: document.getElementById('btn-reset-filters-works'),
 
+    // Filtri Spese Compravendita
+    searchPurchaseInput: document.getElementById('search-purchase-input'),
+    searchPurchaseClearBtn: document.getElementById('search-purchase-clear-btn'),
+    filterPurchaseStore: document.getElementById('filter-purchase-store'),
+    filterPurchasePayment: document.getElementById('filter-purchase-payment'),
+    sortPurchase: document.getElementById('sort-purchase'),
+    btnResetFiltersPurchase: document.getElementById('btn-reset-filters-purchase'),
+
     // Liste
     itemsContainer: document.getElementById('items-list-container'),
     worksContainer: document.getElementById('works-list-container'),
+    purchaseContainer: document.getElementById('purchase-list-container'),
     financingsContainer: document.getElementById('financings-list-container'),
 
     // FAB
@@ -177,6 +201,22 @@
     workNotesInput: document.getElementById('work-notes'),
     btnCloseWorkModal: document.getElementById('btn-close-work-modal'),
     btnCancelWork: document.getElementById('btn-cancel-work'),
+
+    // Modal Spesa Compravendita
+    modalPurchase: document.getElementById('modal-purchase'),
+    modalPurchaseTitle: document.getElementById('modal-purchase-title'),
+    formPurchase: document.getElementById('form-purchase'),
+    purchaseIdInput: document.getElementById('purchase-id'),
+    purchaseNameInput: document.getElementById('purchase-name'),
+    purchaseStoreInput: document.getElementById('purchase-store'),
+    purchasePriceInput: document.getElementById('purchase-price'),
+    purchaseQuantityInput: document.getElementById('purchase-quantity'),
+    purchasePaymentStatusSelect: document.getElementById('purchase-payment-status'),
+    purchaseStatusSelect: document.getElementById('purchase-status'),
+    purchaseLinkInput: document.getElementById('purchase-link'),
+    purchaseNotesInput: document.getElementById('purchase-notes'),
+    btnClosePurchaseModal: document.getElementById('btn-close-purchase-modal'),
+    btnCancelPurchase: document.getElementById('btn-cancel-purchase'),
 
     // Modal Finanziamento
     modalFinancing: document.getElementById('modal-financing'),
@@ -549,15 +589,35 @@
     }
   }
 
+  // --- CLASSIFICAZIONE SPESE COMPRAVENDITA VS MATERIALI ---
+  function isPurchaseCostItem(it) {
+    if (!it) return false;
+    const room = String(it.room || '').trim().toLowerCase();
+    if (room === 'compravendita') return true;
+    const name = String(it.name || '').trim().toLowerCase();
+    return name.startsWith('spese compravendita');
+  }
+
+  function getMaterialItems() {
+    return items.filter(it => !isPurchaseCostItem(it));
+  }
+
+  function getPurchaseItems() {
+    return items.filter(it => isPurchaseCostItem(it));
+  }
+
   // --- RENDER GENERALE & CONTABILITÀ ---
   function renderAll() {
     updateStoreFilterOptions();
     updateWorkerFilterOptions();
+    updatePurchaseStoreFilterOptions();
     renderGlobalAccounting();
     if (currentTab === 'materials') {
       renderMaterialsList();
     } else if (currentTab === 'works') {
       renderWorksList();
+    } else if (currentTab === 'purchase') {
+      renderPurchaseList();
     } else {
       renderFinancingsSubmetrics();
       renderFinancingsList();
@@ -607,14 +667,17 @@
     return touched;
   }
 
-  // 1. QUADRO GLOBALE
+  // 1. QUADRO GLOBALE (Materiali + Lavori + Spese Compravendita + Finanziamenti)
   function renderGlobalAccounting() {
+    const materialItems = getMaterialItems();
+    const purchaseItems = getPurchaseItems();
+
     let matTotal = 0;
     let matFinanced = 0;
     let matPaidCash = 0;
     let matToPayCash = 0;
 
-    items.forEach(it => {
+    materialItems.forEach(it => {
       const cost = (Number(it.price) || 0) * (Number(it.quantity) || 1);
       matTotal += cost;
       if (it.paymentStatus === 'financed') {
@@ -623,6 +686,23 @@
         matPaidCash += cost;
       } else {
         matToPayCash += cost;
+      }
+    });
+
+    let purchaseTotal = 0;
+    let purchaseFinanced = 0;
+    let purchasePaidCash = 0;
+    let purchaseToPayCash = 0;
+
+    purchaseItems.forEach(it => {
+      const cost = (Number(it.price) || 0) * (Number(it.quantity) || 1);
+      purchaseTotal += cost;
+      if (it.paymentStatus === 'financed') {
+        purchaseFinanced += cost;
+      } else if (it.paymentStatus === 'paid_cash') {
+        purchasePaidCash += cost;
+      } else {
+        purchaseToPayCash += cost;
       }
     });
 
@@ -646,12 +726,12 @@
       totalFinancedCapital += c.capital;
     });
 
-    const displayedFinanced = Math.max(matFinanced, totalFinancedCapital);
-    const grandTotal = matTotal + worksTotal;
-    const globalPaidCash = matPaidCash + worksPaid;
-    const globalRemainCash = matToPayCash + worksDue;
+    const displayedFinanced = Math.max(matFinanced + purchaseFinanced, totalFinancedCapital);
+    const grandTotal = matTotal + worksTotal + purchaseTotal;
+    const globalPaidCash = matPaidCash + worksPaid + purchasePaidCash;
+    const globalRemainCash = matToPayCash + worksDue + purchaseToPayCash;
 
-    const completedBudget = matPaidCash + displayedFinanced + worksPaid;
+    const completedBudget = matPaidCash + displayedFinanced + worksPaid + purchasePaidCash;
     const progressPercent = grandTotal > 0 ? Math.min(100, Math.round((completedBudget / grandTotal) * 100)) : 0;
 
     elements.statGrandTotal.textContent = formatCurrency(grandTotal);
@@ -661,13 +741,15 @@
     elements.statGlobalRemainCash.textContent = formatCurrency(globalRemainCash);
     elements.statGlobalProgress.textContent = progressPercent + '%';
 
-    elements.badgeMaterialsCount.textContent = items.length;
+    elements.badgeMaterialsCount.textContent = materialItems.length;
     elements.badgeWorksCount.textContent = works.length;
+    if (elements.badgePurchaseCount) elements.badgePurchaseCount.textContent = purchaseItems.length;
     elements.badgeFinancingsCount.textContent = financings.length;
   }
 
   // Submetriche Materiali (calcolate sui risultati filtrati attivi)
   function renderMaterialsSubmetrics(filteredList) {
+    const allMat = getMaterialItems();
     const list = Array.isArray(filteredList) ? filteredList : getFilteredMaterials();
     const isFiltered = hasActiveMaterialsFilters();
     let matTotal = 0, matPaid = 0, matFinanced = 0;
@@ -680,8 +762,8 @@
 
     elements.statMatTotal.textContent = formatCurrency(matTotal);
     elements.statMatCount.textContent = isFiltered
-      ? `${list.length} di ${items.length} articoli (filtrati)`
-      : `${items.length} articoli`;
+      ? `${list.length} di ${allMat.length} articoli (filtrati)`
+      : `${allMat.length} articoli`;
     elements.statMatPaid.textContent = formatCurrency(matPaid);
     elements.statMatFinanced.textContent = formatCurrency(matFinanced);
     if (elements.submetricsMaterials) {
@@ -713,6 +795,29 @@
     }
   }
 
+  // Submetriche Spese Compravendita (calcolate sui risultati filtrati attivi)
+  function renderPurchaseSubmetrics(filteredList) {
+    if (!elements.submetricsPurchase) return;
+    const allPurchase = getPurchaseItems();
+    const list = Array.isArray(filteredList) ? filteredList : getFilteredPurchaseItems();
+    const isFiltered = hasActivePurchaseFilters();
+    let total = 0, paid = 0, due = 0;
+    list.forEach(it => {
+      const cost = (Number(it.price) || 0) * (Number(it.quantity) || 1);
+      total += cost;
+      if (it.paymentStatus === 'paid_cash') paid += cost;
+      else if (it.paymentStatus !== 'financed') due += cost;
+    });
+
+    elements.statPurchaseTotal.textContent = formatCurrency(total);
+    elements.statPurchaseCount.textContent = isFiltered
+      ? `${list.length} di ${allPurchase.length} voci (filtrate)`
+      : `${allPurchase.length} voci`;
+    elements.statPurchasePaid.textContent = formatCurrency(paid);
+    elements.statPurchaseDue.textContent = formatCurrency(due);
+    elements.submetricsPurchase.classList.toggle('is-filtered', isFiltered);
+  }
+
   // Submetriche Finanziamenti
   function renderFinancingsSubmetrics() {
     let finTotal = 0, monthlyTotal = 0, interestTotal = 0;
@@ -735,7 +840,7 @@
     const currentVal = elements.filterStore.value;
     const baseStores = ['Brico Depôt', 'Leroy Merlin', 'IKEA', 'Bauhaus', 'Obramat', 'Amazon', 'Conforama', 'Maisons du Monde'];
     const customStores = new Set();
-    items.forEach(it => {
+    getMaterialItems().forEach(it => {
       const st = (it.store || '').trim();
       if (st && !baseStores.some(b => b.toLowerCase() === st.toLowerCase()) && st.toLowerCase() !== 'altro') {
         customStores.add(st);
@@ -789,6 +894,28 @@
     }
   }
 
+  function updatePurchaseStoreFilterOptions() {
+    if (!elements.filterPurchaseStore) return;
+    const currentVal = elements.filterPurchaseStore.value;
+    const storesSet = new Set();
+    getPurchaseItems().forEach(it => {
+      const st = (it.store || '').trim();
+      if (st) storesSet.add(st);
+    });
+
+    let opts = '<option value="all">🏢 Tutti gli enti / fornitori</option>';
+    Array.from(storesSet).sort((a, b) => a.localeCompare(b, 'it')).forEach(st => {
+      opts += `<option value="${escapeHtml(st)}">${escapeHtml(st)}</option>`;
+    });
+    elements.filterPurchaseStore.innerHTML = opts;
+    if (Array.from(storesSet).includes(currentVal)) {
+      elements.filterPurchaseStore.value = currentVal;
+    } else {
+      elements.filterPurchaseStore.value = 'all';
+      currentPurchaseStore = 'all';
+    }
+  }
+
   function hasActiveMaterialsFilters() {
     return (currentFilterRoom !== 'all') ||
            (currentFilterStore !== 'all') ||
@@ -806,6 +933,12 @@
            (currentWorksSearchQuery !== '');
   }
 
+  function hasActivePurchaseFilters() {
+    return (currentPurchaseStore !== 'all') ||
+           (currentPurchasePayment !== 'all') ||
+           (currentPurchaseSearchQuery !== '');
+  }
+
   function updateResetButtonsVisibility() {
     if (elements.btnResetFiltersMat) {
       elements.btnResetFiltersMat.style.display = hasActiveMaterialsFilters() ? 'inline-flex' : 'none';
@@ -814,10 +947,14 @@
     if (elements.btnResetFiltersWorks) {
       elements.btnResetFiltersWorks.style.display = hasActiveWorksFilters() ? 'inline-flex' : 'none';
     }
+
+    if (elements.btnResetFiltersPurchase) {
+      elements.btnResetFiltersPurchase.style.display = hasActivePurchaseFilters() ? 'inline-flex' : 'none';
+    }
   }
 
   function getFilteredMaterials() {
-    return items.filter(item => {
+    return getMaterialItems().filter(item => {
       // 1. Stanza / Zona
       if (currentFilterRoom !== 'all') {
         if ((item.room || '').toLowerCase() !== currentFilterRoom.toLowerCase()) return false;
@@ -1148,6 +1285,122 @@
     elements.worksContainer.innerHTML = html;
   }
 
+  // --- RENDER LISTA SPESE COMPRAVENDITA ---
+  function getFilteredPurchaseItems() {
+    return getPurchaseItems().filter(item => {
+      if (currentPurchaseStore !== 'all') {
+        if ((item.store || '').trim().toLowerCase() !== currentPurchaseStore.toLowerCase()) return false;
+      }
+      if (currentPurchasePayment !== 'all') {
+        if ((item.paymentStatus || 'to_pay') !== currentPurchasePayment) return false;
+      }
+      if (currentPurchaseSearchQuery) {
+        const full = `${item.name} ${item.store} ${item.notes}`.toLowerCase();
+        if (!full.includes(currentPurchaseSearchQuery)) return false;
+      }
+      return true;
+    });
+  }
+
+  function renderPurchaseList() {
+    updateResetButtonsVisibility();
+    const filtered = getFilteredPurchaseItems();
+    renderPurchaseSubmetrics(filtered);
+
+    filtered.sort((a, b) => {
+      const priceA = (Number(a.price) || 0) * (Number(a.quantity) || 1);
+      const priceB = (Number(b.price) || 0) * (Number(b.quantity) || 1);
+      if (currentPurchaseSort === 'price-desc') return priceB - priceA;
+      if (currentPurchaseSort === 'price-asc') return priceA - priceB;
+      if (currentPurchaseSort === 'date-desc') return new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0);
+      if (currentPurchaseSort === 'name-asc') return (a.name || '').localeCompare(b.name || '', 'it');
+      return 0;
+    });
+
+    if (!elements.purchaseContainer) return;
+
+    if (filtered.length === 0) {
+      elements.purchaseContainer.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-state-icon">🏛️</div>
+          <h3 class="empty-state-title">Nessuna spesa compravendita trovata</h3>
+          <p class="empty-state-desc">Aggiungi imposte (ITP, AJD), notaio, registro, agenzia, gestoria o perizia!</p>
+          <button class="btn btn-primary" id="btn-empty-add-purchase">+ Aggiungi Spesa Compravendita</button>
+        </div>
+      `;
+      const btn = document.getElementById('btn-empty-add-purchase');
+      if (btn) btn.addEventListener('click', openAddPurchaseModal);
+      return;
+    }
+
+    let html = '';
+    filtered.forEach(item => {
+      const isBought = item.status === 'bought';
+      const isEvaluating = item.status === 'evaluating';
+      const unitPrice = Number(item.price) || 0;
+      const quantity = Number(item.quantity) || 1;
+      const totalPrice = unitPrice * quantity;
+      const displayTitle = String(item.name || '').replace(/^Spese compravendita\s*-\s*/i, '');
+
+      let paymentBadge = '';
+      if (item.paymentStatus === 'financed') {
+        paymentBadge = `<span class="tag-badge tag-payment-financed">💳 Finanziato</span>`;
+      } else if (item.paymentStatus === 'paid_cash') {
+        paymentBadge = '<span class="tag-badge tag-payment-paid">💵 Pagato</span>';
+      } else {
+        paymentBadge = '<span class="tag-badge tag-payment-topay">⏳ Da Saldare</span>';
+      }
+
+      html += `
+        <article class="item-card ${isBought ? 'is-bought' : ''}" data-id="${item.id}">
+          <div class="item-header">
+            <div class="item-main-info">
+              <button class="btn-checkbox" data-action="toggle-purchase-bought" title="${isBought ? 'Segna come in sospeso' : 'Segna come pagata / registrata'}">
+                ${isBought ? '✓' : ''}
+              </button>
+              <div class="item-title-wrap">
+                <span class="item-title-text">${escapeHtml(displayTitle || item.name)}</span>
+                <div class="item-tags-row">
+                  <span class="tag-badge tag-room-compravendita">🏛️ Compravendita</span>
+                  ${item.store ? `<span class="tag-badge tag-store">🏢 ${escapeHtml(item.store)}</span>` : ''}
+                  ${paymentBadge}
+                  ${isBought ? '<span class="tag-badge tag-payment-paid">✅ Registrata</span>' : ''}
+                  ${isEvaluating ? '<span class="tag-badge" style="background:#E0E7FF;color:#3730A3;">🤔 In verifica</span>' : ''}
+                </div>
+              </div>
+            </div>
+
+            <div class="item-price-box">
+              <div class="item-price-main">${formatCurrency(totalPrice)}</div>
+              ${quantity > 1 ? `<div class="item-quantity-text">${quantity} × ${formatCurrency(unitPrice)}</div>` : ''}
+            </div>
+          </div>
+
+          ${item.notes ? `
+            <div class="item-notes">
+              📝 ${escapeHtml(item.notes)}
+            </div>
+          ` : ''}
+
+          <div class="item-footer">
+            ${item.link ? `
+              <a href="${escapeHtml(item.link)}" target="_blank" rel="noopener noreferrer" class="item-link-btn">
+                🔗 Documento / Link
+              </a>
+            ` : '<span></span>'}
+
+            <div class="item-actions-btns">
+              <button class="btn-card-action" data-action="edit-purchase" title="Modifica spesa">✏️</button>
+              <button class="btn-card-action btn-delete" data-action="delete-purchase" title="Elimina spesa">🗑️</button>
+            </div>
+          </div>
+        </article>
+      `;
+    });
+
+    elements.purchaseContainer.innerHTML = html;
+  }
+
   // --- RENDER LISTA FINANZIAMENTI ---
   function renderFinancingsList() {
     if (financings.length === 0) {
@@ -1255,7 +1508,8 @@
   }
 
   function openSettingsModal() {
-    if (elements.settingsCountMat) elements.settingsCountMat.textContent = items.length;
+    const matCount = getMaterialItems().length;
+    if (elements.settingsCountMat) elements.settingsCountMat.textContent = matCount;
     if (elements.settingsCountWorks) elements.settingsCountWorks.textContent = works.length;
     openModal(elements.modalSettings);
   }
@@ -1272,7 +1526,8 @@
       "⚠️ PRIMA VERIFICA DI SICUREZZA:\n\n" +
       "Sei sicuro di voler CANCELLARE TUTTI i dati attualmente inseriti nell'app?\n\n" +
       "Verranno eliminati:\n" +
-      `• Materiali / arredi: ${items.length}\n` +
+      `• Materiali / arredi: ${getMaterialItems().length}\n` +
+      `• Spese compravendita: ${getPurchaseItems().length}\n` +
       `• Lavori / manodopera: ${works.length}\n` +
       `• Piani di finanziamento: ${financings.length}\n\n` +
       "Questa operazione permetterà di inserire o riorganizzare i dati da zero senza conflitti."
@@ -1346,14 +1601,15 @@
   }
 
   async function resetMaterialsOnly() {
-    if (items.length === 0) {
+    const matItems = getMaterialItems();
+    if (matItems.length === 0) {
       showToast('Nessun materiale presente da cancellare.');
       return;
     }
 
     const firstConfirm = confirm(
       `⚠️ PRIMA VERIFICA DI SICUREZZA:\n\n` +
-      `Sei sicuro di voler cancellare TUTTI i ${items.length} materiali/arredi inseriti?`
+      `Sei sicuro di voler cancellare TUTTI i ${matItems.length} materiali/arredi inseriti? (Le spese compravendita resteranno intatte)`
     );
     if (!firstConfirm) return;
 
@@ -1363,8 +1619,8 @@
     );
     if (!secondConfirm) return;
 
-    items.forEach(it => { if (it && it.id) tombstones.add(it.id); });
-    items = [];
+    matItems.forEach(it => { if (it && it.id) tombstones.add(it.id); });
+    items = items.filter(it => isPurchaseCostItem(it));
     closeModal(elements.modalSettings);
     onDataChangedByUser();
     showToast('🗑️ Tutti i materiali sono stati eliminati');
@@ -1393,6 +1649,33 @@
     closeModal(elements.modalSettings);
     onDataChangedByUser();
     showToast('🗑️ Tutti i lavori sono stati eliminati');
+  }
+
+  function openAddPurchaseModal() {
+    if (!elements.modalPurchase) return;
+    elements.modalPurchaseTitle.textContent = 'Aggiungi Spesa Compravendita';
+    elements.purchaseIdInput.value = '';
+    elements.formPurchase.reset();
+    elements.purchaseQuantityInput.value = '1';
+    elements.purchasePaymentStatusSelect.value = 'paid_cash';
+    elements.purchaseStatusSelect.value = 'bought';
+    openModal(elements.modalPurchase);
+    setTimeout(() => elements.purchaseNameInput.focus(), 150);
+  }
+
+  function openEditPurchaseModal(item) {
+    if (!elements.modalPurchase) return;
+    elements.modalPurchaseTitle.textContent = 'Modifica Spesa Compravendita';
+    elements.purchaseIdInput.value = item.id;
+    elements.purchaseNameInput.value = item.name || '';
+    elements.purchaseStoreInput.value = item.store || '';
+    elements.purchasePriceInput.value = item.price || '';
+    elements.purchaseQuantityInput.value = item.quantity || 1;
+    elements.purchasePaymentStatusSelect.value = item.paymentStatus || 'paid_cash';
+    elements.purchaseStatusSelect.value = item.status || 'bought';
+    elements.purchaseLinkInput.value = item.link || '';
+    elements.purchaseNotesInput.value = item.notes || '';
+    openModal(elements.modalPurchase);
   }
 
   function openAddMaterialModal() {
@@ -1567,12 +1850,14 @@
   function setupEventListeners() {
     elements.tabMaterials.addEventListener('click', () => switchTab('materials'));
     elements.tabWorks.addEventListener('click', () => switchTab('works'));
+    if (elements.tabPurchase) elements.tabPurchase.addEventListener('click', () => switchTab('purchase'));
     elements.tabFinancings.addEventListener('click', () => switchTab('financings'));
     elements.btnCreateFinTop.addEventListener('click', openAddFinancingModal);
 
     elements.fabAddMain.addEventListener('click', () => {
       if (currentTab === 'materials') openAddMaterialModal();
       else if (currentTab === 'works') openAddWorkModal();
+      else if (currentTab === 'purchase') openAddPurchaseModal();
       else openAddFinancingModal();
     });
 
@@ -2002,6 +2287,135 @@
       });
     }
 
+    // Modal & Filtri Spese Compravendita
+    if (elements.btnClosePurchaseModal) elements.btnClosePurchaseModal.addEventListener('click', () => closeModal(elements.modalPurchase));
+    if (elements.btnCancelPurchase) elements.btnCancelPurchase.addEventListener('click', () => closeModal(elements.modalPurchase));
+
+    if (elements.formPurchase) {
+      elements.formPurchase.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const id = elements.purchaseIdInput.value || 'item-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6);
+        const isExisting = items.some(it => it.id === id);
+
+        const newPurchaseItem = {
+          id: id,
+          name: elements.purchaseNameInput.value.trim(),
+          room: 'compravendita',
+          store: elements.purchaseStoreInput.value.trim(),
+          price: parsePrice(elements.purchasePriceInput.value),
+          quantity: parseInt(elements.purchaseQuantityInput.value, 10) || 1,
+          paymentStatus: elements.purchasePaymentStatusSelect.value,
+          financingId: '',
+          financingName: '',
+          dimensions: '',
+          color: '',
+          priority: 'Media',
+          status: elements.purchaseStatusSelect.value,
+          link: elements.purchaseLinkInput.value.trim(),
+          notes: elements.purchaseNotesInput.value.trim(),
+          updatedAt: new Date().toISOString()
+        };
+
+        tombstones.delete(id);
+
+        if (isExisting) {
+          items = items.map(it => it.id === id ? newPurchaseItem : it);
+          showToast('✏️ Spesa compravendita aggiornata!');
+        } else {
+          items.unshift(newPurchaseItem);
+          showToast('🏛️ Spesa compravendita aggiunta!');
+        }
+
+        closeModal(elements.modalPurchase);
+        onDataChangedByUser();
+      });
+    }
+
+    if (elements.purchaseContainer) {
+      elements.purchaseContainer.addEventListener('click', (e) => {
+        const card = e.target.closest('.item-card');
+        if (!card) return;
+        const itemId = card.dataset.id;
+        const item = items.find(it => it.id === itemId);
+        if (!item) return;
+
+        if (e.target.closest('[data-action="toggle-purchase-bought"]')) {
+          item.status = item.status === 'bought' ? 'pending' : 'bought';
+          item.updatedAt = new Date().toISOString();
+          showToast(item.status === 'bought' ? '✅ Spesa segnata come pagata/registrata!' : '⏳ Rimessa in sospeso');
+          onDataChangedByUser();
+          return;
+        }
+
+        if (e.target.closest('[data-action="edit-purchase"]')) {
+          openEditPurchaseModal(item);
+          return;
+        }
+
+        if (e.target.closest('[data-action="delete-purchase"]')) {
+          if (confirm(`Vuoi eliminare definitivamente "${item.name}"?`)) {
+            tombstones.add(itemId);
+            items = items.filter(it => it.id !== itemId);
+            sendDirectDeleteGet(itemId);
+            showToast('🗑️ Spesa compravendita eliminata');
+            onDataChangedByUser();
+          }
+          return;
+        }
+      });
+    }
+
+    if (elements.searchPurchaseInput) {
+      elements.searchPurchaseInput.addEventListener('input', () => {
+        currentPurchaseSearchQuery = elements.searchPurchaseInput.value.trim().toLowerCase();
+        elements.searchPurchaseClearBtn.style.display = currentPurchaseSearchQuery ? 'block' : 'none';
+        renderPurchaseList();
+      });
+    }
+
+    if (elements.searchPurchaseClearBtn) {
+      elements.searchPurchaseClearBtn.addEventListener('click', () => {
+        elements.searchPurchaseInput.value = '';
+        currentPurchaseSearchQuery = '';
+        elements.searchPurchaseClearBtn.style.display = 'none';
+        renderPurchaseList();
+      });
+    }
+
+    if (elements.filterPurchaseStore) {
+      elements.filterPurchaseStore.addEventListener('change', () => {
+        currentPurchaseStore = elements.filterPurchaseStore.value;
+        renderPurchaseList();
+      });
+    }
+
+    if (elements.filterPurchasePayment) {
+      elements.filterPurchasePayment.addEventListener('change', () => {
+        currentPurchasePayment = elements.filterPurchasePayment.value;
+        renderPurchaseList();
+      });
+    }
+
+    if (elements.sortPurchase) {
+      elements.sortPurchase.addEventListener('change', () => {
+        currentPurchaseSort = elements.sortPurchase.value;
+        renderPurchaseList();
+      });
+    }
+
+    if (elements.btnResetFiltersPurchase) {
+      elements.btnResetFiltersPurchase.addEventListener('click', () => {
+        currentPurchaseStore = 'all';
+        currentPurchasePayment = 'all';
+        currentPurchaseSearchQuery = '';
+        elements.searchPurchaseInput.value = '';
+        elements.searchPurchaseClearBtn.style.display = 'none';
+        if (elements.filterPurchaseStore) elements.filterPurchaseStore.value = 'all';
+        if (elements.filterPurchasePayment) elements.filterPurchasePayment.value = 'all';
+        renderPurchaseList();
+      });
+    }
+
     // Header Actions
     elements.btnOpenSync.addEventListener('click', () => openModal(elements.modalSync));
     elements.btnCloseSyncModal.addEventListener('click', () => closeModal(elements.modalSync));
@@ -2034,7 +2448,7 @@
     elements.btnCopyClipboard.addEventListener('click', copyListToClipboard);
     elements.btnExportCsv.addEventListener('click', exportCsv);
 
-    [elements.modalItem, elements.modalWork, elements.modalFinancing, elements.modalWorkPayment, elements.modalSync, elements.modalShare, elements.modalSettings].forEach(m => {
+    [elements.modalItem, elements.modalWork, elements.modalPurchase, elements.modalFinancing, elements.modalWorkPayment, elements.modalSync, elements.modalShare, elements.modalSettings].filter(Boolean).forEach(m => {
       m.addEventListener('click', (e) => {
         if (e.target === m) closeModal(m);
       });
@@ -2055,22 +2469,27 @@
     currentTab = tab;
     elements.tabMaterials.classList.toggle('active', tab === 'materials');
     elements.tabWorks.classList.toggle('active', tab === 'works');
+    if (elements.tabPurchase) elements.tabPurchase.classList.toggle('active', tab === 'purchase');
     elements.tabFinancings.classList.toggle('active', tab === 'financings');
 
     elements.submetricsMaterials.style.display = tab === 'materials' ? 'grid' : 'none';
     elements.submetricsWorks.style.display = tab === 'works' ? 'grid' : 'none';
+    if (elements.submetricsPurchase) elements.submetricsPurchase.style.display = tab === 'purchase' ? 'grid' : 'none';
     elements.submetricsFinancings.style.display = tab === 'financings' ? 'grid' : 'none';
 
     elements.filtersMaterialsSection.style.display = tab === 'materials' ? 'flex' : 'none';
     elements.filtersWorksSection.style.display = tab === 'works' ? 'flex' : 'none';
+    if (elements.filtersPurchaseSection) elements.filtersPurchaseSection.style.display = tab === 'purchase' ? 'flex' : 'none';
     elements.filtersFinancingsSection.style.display = tab === 'financings' ? 'flex' : 'none';
 
     elements.itemsContainer.style.display = tab === 'materials' ? 'flex' : 'none';
     elements.worksContainer.style.display = tab === 'works' ? 'flex' : 'none';
+    if (elements.purchaseContainer) elements.purchaseContainer.style.display = tab === 'purchase' ? 'flex' : 'none';
     elements.financingsContainer.style.display = tab === 'financings' ? 'flex' : 'none';
 
     if (tab === 'materials') elements.fabLabel.textContent = 'Aggiungi Materiale';
     else if (tab === 'works') elements.fabLabel.textContent = 'Aggiungi Lavoro';
+    else if (tab === 'purchase') elements.fabLabel.textContent = 'Aggiungi Spesa';
     else elements.fabLabel.textContent = 'Nuovo Finanziamento';
 
     renderAll();
@@ -2081,13 +2500,25 @@
     let text = `🏠 *CASA BURJASSOT - RIEPILOGO COMPLETO*\n`;
     text += `Aggiornato al: ${new Date().toLocaleDateString('it-IT')}\n\n`;
 
+    const materialItems = getMaterialItems();
+    const purchaseItems = getPurchaseItems();
+
     let matTotal = 0, matFinanced = 0, matPaid = 0, matDue = 0;
-    items.forEach(it => {
+    materialItems.forEach(it => {
       const c = (it.price || 0) * (it.quantity || 1);
       matTotal += c;
       if (it.paymentStatus === 'financed') matFinanced += c;
       else if (it.paymentStatus === 'paid_cash') matPaid += c;
       else matDue += c;
+    });
+
+    let purchaseTotal = 0, purchaseFinanced = 0, purchasePaid = 0, purchaseDue = 0;
+    purchaseItems.forEach(it => {
+      const c = (it.price || 0) * (it.quantity || 1);
+      purchaseTotal += c;
+      if (it.paymentStatus === 'financed') purchaseFinanced += c;
+      else if (it.paymentStatus === 'paid_cash') purchasePaid += c;
+      else purchaseDue += c;
     });
 
     let worksTotal = 0, worksPaid = 0, worksDue = 0;
@@ -2102,15 +2533,26 @@
       monthlyRateTotal += calcFinancing(f).monthly;
     });
 
-    const grand = matTotal + worksTotal;
-    const totPaid = matPaid + worksPaid;
-    const totDue = matDue + worksDue;
+    const grand = matTotal + worksTotal + purchaseTotal;
+    const totPaid = matPaid + worksPaid + purchasePaid;
+    const totDue = matDue + worksDue + purchaseDue;
 
     text += `💰 *QUADRO ECONOMICO:*\n`;
     text += `• Spesa Totale Prevista: *${formatCurrency(grand)}*\n`;
-    text += `• Totale Finanziato: *${formatCurrency(matFinanced)}* (Rata complessiva: *${formatCurrency(monthlyRateTotal)}/mese*)\n`;
+    text += `  - Materiali: ${formatCurrency(matTotal)} | Lavori: ${formatCurrency(worksTotal)} | Compravendita: ${formatCurrency(purchaseTotal)}\n`;
+    text += `• Totale Finanziato: *${formatCurrency(matFinanced + purchaseFinanced)}* (Rata complessiva: *${formatCurrency(monthlyRateTotal)}/mese*)\n`;
     text += `• Già Pagato Cash: *${formatCurrency(totPaid)}*\n`;
     text += `• Residuo da Saldare Cash: *${formatCurrency(totDue)}*\n\n`;
+
+    if (purchaseItems.length > 0) {
+      text += `🏛️ *SPESE COMPRAVENDITA (${purchaseItems.length} - Tot. ${formatCurrency(purchaseTotal)}):*\n`;
+      purchaseItems.forEach(it => {
+        const cost = formatCurrency((it.price || 0) * (it.quantity || 1));
+        const st = it.store ? ` (${it.store})` : '';
+        text += `• ${it.name.replace(/^Spese compravendita\s*-\s*/i, '')}: *${cost}*${st}\n`;
+      });
+      text += `\n`;
+    }
 
     if (financings.length > 0) {
       text += `💳 *PIANI DI FINANZIAMENTO (${financings.length}):*\n`;
@@ -2130,7 +2572,7 @@
       text += `\n`;
     }
 
-    const pendingMat = items.filter(it => it.status !== 'bought');
+    const pendingMat = materialItems.filter(it => it.status !== 'bought');
     text += `📦 *MATERIALI DA COMPRARE (${pendingMat.length}):*\n`;
     pendingMat.forEach(it => {
       const cost = it.price ? ` - ${formatCurrency(it.price * (it.quantity || 1))}` : '';
@@ -2174,7 +2616,7 @@
     let csv = '\uFEFF';
     csv += 'SEZIONE MATERIALI & MOBILI\r\n';
     csv += 'Nome;Stanza;Negozio;Prezzo;Quantita;Totale;Modalita Pagamento;Finanziamento Collegato;Dimensioni;Colore;Priorita;Stato;Note\r\n';
-    items.forEach(it => {
+    getMaterialItems().forEach(it => {
       csv += [
         `"${(it.name || '').replace(/"/g, '""')}"`,
         `"${(it.room || '').replace(/"/g, '""')}"`,
@@ -2187,6 +2629,21 @@
         `"${(it.dimensions || '').replace(/"/g, '""')}"`,
         `"${(it.color || '').replace(/"/g, '""')}"`,
         `"${(it.priority || '').replace(/"/g, '""')}"`,
+        `"${(it.status || '').replace(/"/g, '""')}"`,
+        `"${(it.notes || '').replace(/"/g, '""')}"`
+      ].join(';') + '\r\n';
+    });
+
+    csv += '\r\n\r\nSEZIONE SPESE COMPRAVENDITA\r\n';
+    csv += 'Descrizione;Ente / Fornitore;Importo;Quantita;Totale;Modalita Pagamento;Stato;Note\r\n';
+    getPurchaseItems().forEach(it => {
+      csv += [
+        `"${(it.name || '').replace(/"/g, '""')}"`,
+        `"${(it.store || '').replace(/"/g, '""')}"`,
+        it.price || 0,
+        it.quantity || 1,
+        (it.price || 0) * (it.quantity || 1),
+        it.paymentStatus === 'financed' ? 'Finanziato' : (it.paymentStatus === 'paid_cash' ? 'Pagato Cash' : 'Da Pagare Cash'),
         `"${(it.status || '').replace(/"/g, '""')}"`,
         `"${(it.notes || '').replace(/"/g, '""')}"`
       ].join(';') + '\r\n';
@@ -2294,7 +2751,7 @@
   function setupPWA() {
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=5.8').then((reg) => {
+        navigator.serviceWorker.register('./sw.js?v=5.9').then((reg) => {
           reg.update(); // Forza l'aggiornamento immediato del service worker
         }).catch(() => {});
       });
@@ -2363,6 +2820,7 @@
 
   function getRoomBadgeClass(r) {
     const s = (r || '').toLowerCase();
+    if (s.includes('compravendita')) return 'tag-room-compravendita';
     if (s.includes('salone')) return 'tag-room-salone';
     if (s.includes('cucina')) return 'tag-room-cucina';
     if (s.includes('bagno')) return 'tag-room-bagno';
@@ -2374,6 +2832,7 @@
 
   function getRoomLabel(r) {
     const s = (r || '').toLowerCase();
+    if (s === 'compravendita') return '🏛️ Compravendita';
     if (s === 'salone') return '🛋️ Salone';
     if (s === 'cucina') return '🍳 Cucina';
     if (s === 'bagno') return '🚿 Bagno';
