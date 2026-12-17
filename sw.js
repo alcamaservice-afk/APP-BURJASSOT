@@ -1,9 +1,9 @@
-const CACHE_NAME = 'burjassot-app-v5.9';
+const CACHE_NAME = 'burjassot-app-v6.0';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
-  './style.css?v=5.9',
-  './app.js?v=5.9',
+  './style.css?v=6.0',
+  './app.js?v=6.0',
   './manifest.json',
   './favicon.png',
   './apple-touch-icon.png',
@@ -51,9 +51,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first per i file dell'app con fallback su cache
+  // Network-first per i file dell'app (bypassa la cache HTTP) con fallback su cache offline
+  const networkFetch = event.request.method === 'GET'
+    ? fetch(event.request, { cache: 'no-cache' })
+    : fetch(event.request);
+
   event.respondWith(
-    fetch(event.request)
+    networkFetch
       .then((networkResponse) => {
         if (networkResponse && networkResponse.status === 200) {
           const responseToCache = networkResponse.clone();
