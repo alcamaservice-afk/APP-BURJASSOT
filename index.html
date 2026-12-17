@@ -16,7 +16,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
 
   <!-- Stylesheet -->
-  <link rel="stylesheet" href="style.css?v=5.8">
+  <link rel="stylesheet" href="style.css?v=5.9">
   
   <!-- Auto-update Service Worker script -->
   <script>
@@ -42,7 +42,7 @@
       <div class="brand-section">
         <img src="icons/icon-192.png" alt="Burjassot Icon" class="brand-logo">
         <div>
-          <h1 class="brand-title">Casa Burjassot 🏠 <span style="font-size: 0.68rem; font-weight: 700; background: #22c55e; color: #fff; padding: 2px 7px; border-radius: 999px; vertical-align: middle; display: inline-block;">v5.8</span></h1>
+          <h1 class="brand-title">Casa Burjassot 🏠 <span style="font-size: 0.68rem; font-weight: 700; background: #22c55e; color: #fff; padding: 2px 7px; border-radius: 999px; vertical-align: middle; display: inline-block;">v5.9</span></h1>
           <span class="brand-subtitle" id="header-sync-caption">Sincronizzazione automatica attiva</span>
         </div>
       </div>
@@ -81,7 +81,7 @@
         <div class="global-title-box">
           <span class="global-tag">Totale Spesa Prevista Appartamento</span>
           <span class="global-total-val" id="stat-grand-total">0 €</span>
-          <span class="global-total-sub" id="stat-grand-sub">Materiali + Manodopera</span>
+          <span class="global-total-sub" id="stat-grand-sub">Materiali + Manodopera + Compravendita</span>
         </div>
         <div style="text-align: right;">
           <span class="global-tag">Avanzamento Progetto</span>
@@ -102,7 +102,7 @@
         <div class="global-pill-stat">
           <span class="global-pill-label">💵 Già Pagato Cash</span>
           <span class="global-pill-val val-paid-cash" id="stat-global-paid-cash">0 €</span>
-          <span style="font-size: 0.68rem; color: #CBD5E1;">Materiali + Acconti Lavori</span>
+          <span style="font-size: 0.68rem; color: #CBD5E1;">Materiali + Lavori + Compravendita</span>
         </div>
 
         <!-- Da Saldare Cash -->
@@ -114,7 +114,7 @@
       </div>
     </section>
 
-    <!-- 2. 3-TAB SWITCHER (MATERIALI / LAVORI / FINANZIAMENTI) -->
+    <!-- 2. 4-TAB SWITCHER (MATERIALI / LAVORI / SPESE COMPRAVENDITA / FINANZIAMENTI) -->
     <nav class="nav-tabs-wrapper">
       <button class="tab-btn active" id="tab-materials">
         <span>📦 Materiali</span>
@@ -123,6 +123,10 @@
       <button class="tab-btn" id="tab-works">
         <span>🔨 Lavori</span>
         <span class="tab-badge-counter" id="badge-works-count">0</span>
+      </button>
+      <button class="tab-btn" id="tab-purchase">
+        <span>🏛️ Compravendita</span>
+        <span class="tab-badge-counter" id="badge-purchase-count">0</span>
       </button>
       <button class="tab-btn" id="tab-financings">
         <span>💳 Finanziamenti</span>
@@ -164,6 +168,24 @@
         <span class="sub-metric-label">Residuo Dovuto</span>
         <span class="sub-metric-val" style="color: var(--danger);" id="stat-works-due">0 €</span>
         <span class="sub-metric-note">Da saldare</span>
+      </div>
+    </section>
+
+    <section class="tab-metrics-bar" id="submetrics-purchase" style="display: none;">
+      <div class="sub-metric-card">
+        <span class="sub-metric-label">Tot. Compravendita</span>
+        <span class="sub-metric-val" id="stat-purchase-total">0 €</span>
+        <span class="sub-metric-note" id="stat-purchase-count">0 voci</span>
+      </div>
+      <div class="sub-metric-card">
+        <span class="sub-metric-label">Già Pagate</span>
+        <span class="sub-metric-val" style="color: var(--success);" id="stat-purchase-paid">0 €</span>
+        <span class="sub-metric-note">Saldate</span>
+      </div>
+      <div class="sub-metric-card">
+        <span class="sub-metric-label">Da Saldare</span>
+        <span class="sub-metric-val" style="color: var(--danger);" id="stat-purchase-due">0 €</span>
+        <span class="sub-metric-note">Rimanenti</span>
       </div>
     </section>
 
@@ -317,7 +339,38 @@
         </button>
       </div>
     </section>
-</section>
+
+    <!-- 5b. FILTRI SPESE COMPRAVENDITA -->
+    <section class="search-filter-card" id="filters-purchase-section" style="display: none;">
+      <div class="search-box">
+        <span class="search-icon">🔍</span>
+        <input type="text" id="search-purchase-input" class="search-input" placeholder="Cerca spesa (agenzia, ITP, AJD, notaio, registro, gestoria, perizia...)" autocomplete="off">
+        <button id="search-purchase-clear-btn" class="search-clear">✕</button>
+      </div>
+      <div class="filter-controls-row">
+        <select id="filter-purchase-store" class="select-control" title="Filtra per Ente / Professionista">
+          <option value="all">🏢 Tutti gli enti / fornitori</option>
+        </select>
+
+        <select id="filter-purchase-payment" class="select-control" title="Filtra per Stato Pagamento">
+          <option value="all">💰 Tutti i pagamenti</option>
+          <option value="paid_cash">💵 Già pagate</option>
+          <option value="to_pay">⏳ Da saldare</option>
+          <option value="financed">💳 Finanziate</option>
+        </select>
+
+        <select id="sort-purchase" class="select-control" title="Ordina Spese Compravendita">
+          <option value="price-desc">💰 Ordina: Importo (decrescente)</option>
+          <option value="price-asc">💶 Ordina: Importo (crescente)</option>
+          <option value="date-desc">📅 Ordina: Più recenti</option>
+          <option value="name-asc">🔤 Ordina: Nome (A - Z)</option>
+        </select>
+
+        <button id="btn-reset-filters-purchase" class="btn-reset-filters" title="Azzera filtri compravendita" style="display: none;">
+          🔄 Azzera filtri
+        </button>
+      </div>
+    </section>
 
     <!-- 6. FILTRI FINANZIAMENTI -->
     <section class="search-filter-card" id="filters-financings-section" style="display: none;">
@@ -332,6 +385,7 @@
     <!-- 7. LISTE DINAMICHE -->
     <section id="items-list-container" class="items-container"></section>
     <section id="works-list-container" class="items-container" style="display: none;"></section>
+    <section id="purchase-list-container" class="items-container" style="display: none;"></section>
     <section id="financings-list-container" class="items-container" style="display: none;"></section>
 
   </main>
@@ -524,6 +578,75 @@
     </div>
   </div>
 
+  <!-- MODAL: AGGIUNGI / MODIFICA SPESA COMPRAVENDITA -->
+  <div id="modal-purchase" class="modal-backdrop">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 id="modal-purchase-title" class="modal-title">Aggiungi Spesa Compravendita</h3>
+        <button class="btn-close-modal" id="btn-close-purchase-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <form id="form-purchase" autocomplete="off">
+          <input type="hidden" id="purchase-id">
+
+          <div class="form-group">
+            <label class="form-label" for="purchase-name">Descrizione Spesa *</label>
+            <input type="text" id="purchase-name" class="form-input" placeholder="Es. Spese compravendita - Notaio, Imposta ITP, Gestoria..." required>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="purchase-store">Ente / Professionista / Fornitore</label>
+            <input type="text" id="purchase-store" class="form-input" placeholder="Es. Hacienda, Notaría Ubaldo Nieto Carol, Grupo BC, AESVAL...">
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="purchase-price">Importo (€) *</label>
+              <input type="number" id="purchase-price" class="form-input" placeholder="0.00" step="any" min="0" inputmode="decimal" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="purchase-quantity">Quantità</label>
+              <input type="number" id="purchase-quantity" class="form-input" value="1" min="1" step="1">
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="purchase-payment-status">Modalità Pagamento</label>
+              <select id="purchase-payment-status" class="form-select">
+                <option value="paid_cash" selected>💵 Pagato / Bonifico / Cash</option>
+                <option value="to_pay">⏳ Da Saldare</option>
+                <option value="financed">💳 Finanziato</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="purchase-status">Stato Pratica</label>
+              <select id="purchase-status" class="form-select">
+                <option value="bought" selected>✅ Pagata / Registrata</option>
+                <option value="pending">⏳ In sospeso</option>
+                <option value="evaluating">🤔 In verifica</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="purchase-link">Link documento / portale (opzionale)</label>
+            <input type="url" id="purchase-link" class="form-input" placeholder="https://...">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="purchase-notes">Note / Riferimenti fattura / Scrittura</label>
+            <textarea id="purchase-notes" class="form-textarea" rows="2" placeholder="Numero fattura, data bonifico, protocollo escritura, dettagli IVA..."></textarea>
+          </div>
+        </form>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="btn-cancel-purchase">Annulla</button>
+        <button type="submit" form="form-purchase" class="btn btn-primary" id="btn-save-purchase">Salva Spesa</button>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: AGGIUNGI / MODIFICA PIANO FINANZIAMENTO -->
   <div id="modal-financing" class="modal-backdrop">
     <div class="modal-dialog">
@@ -709,7 +832,7 @@
           </div>
 
           <p style="font-size: 0.82rem; color: #7F1D1D; margin: 0; line-height: 1.4;">
-            Questa funzione elimina tutti i dati inseriti finora (<strong>materiali</strong>, <strong>lavori</strong> e <strong>finanziamenti</strong>) dall'app e dal foglio Google Sheet online, comunicando a tutti i dispositivi connessi di rimuoverli per non creare conflitti.
+            Questa funzione elimina tutti i dati inseriti finora (<strong>materiali</strong>, <strong>lavori</strong>, <strong>spese compravendita</strong> e <strong>finanziamenti</strong>) dall'app e dal foglio Google Sheet online, comunicando a tutti i dispositivi connessi di rimuoverli per non creare conflitti.
           </p>
 
           <button id="btn-danger-reset-all" class="btn btn-danger" style="width: 100%; padding: 12px; font-size: 0.92rem; font-weight: 700;">
@@ -802,6 +925,6 @@
   <div id="toast-container" class="toast-container"></div>
 
   <!-- Main JavaScript -->
-  <script src="app.js?v=5.8"></script>
+  <script src="app.js?v=5.9"></script>
 </body>
 </html>
