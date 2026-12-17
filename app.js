@@ -2751,7 +2751,7 @@
   function setupPWA() {
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=5.9').then((reg) => {
+        navigator.serviceWorker.register('./sw.js?v=6.0', { updateViaCache: 'none' }).then((reg) => {
           reg.update(); // Forza l'aggiornamento immediato del service worker
         }).catch(() => {});
       });
