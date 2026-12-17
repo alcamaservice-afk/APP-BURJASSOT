@@ -272,7 +272,7 @@ body {
 .val-paid-cash { color: #34D399; }
 .val-remain-cash { color: #FBBF24; }
 
-/* 3-TAB SWITCHER */
+/* 4-TAB SWITCHER */
 .nav-tabs-wrapper {
   display: flex;
   background: var(--bg-card);
@@ -283,13 +283,20 @@ body {
   gap: 4px;
 }
 
+@media (max-width: 640px) {
+  .nav-tabs-wrapper {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
 .tab-btn {
   flex: 1;
   padding: 10px 8px;
   border-radius: var(--radius-sm);
   border: none;
   background: transparent;
-  font-size: 0.85rem;
+  font-size: 0.83rem;
   font-weight: 600;
   color: var(--text-muted);
   cursor: pointer;
@@ -642,6 +649,7 @@ body {
 .tag-room-corridoio { background: #F5EBE1; color: #78350F; }
 .tag-room-terrazzo { background: #D1FAE5; color: #065F46; }
 .tag-room-altro { background: #F1F5F9; color: #475569; }
+.tag-room-compravendita { background: #E0E7FF; color: #3730A3; border: 1px solid #C7D2FE; }
 
 .tag-store {
   background: #F8FAFC;
