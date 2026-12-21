@@ -32,6 +32,7 @@
   let currentTab = 'materials'; // 'materials' | 'works' | 'purchase' | 'financings'
 
   // Filtri Materiali
+  let matViewMode = 'list'; // 'list' | 'store' | 'room' | 'payment'
   let currentFilterRoom = 'all';
   let currentFilterStatus = 'all';
   let currentFilterStore = 'all';
@@ -42,17 +43,24 @@
   let currentSort = 'priority-desc';
 
   // Filtri Lavori
+  let worksViewMode = 'list'; // 'list' | 'worker' | 'status'
   let currentWorksSearchQuery = '';
   let currentWorksStatus = 'all';
   let currentWorksDue = 'all';
   let currentWorksWorker = 'all';
+  let currentWorksPriceRange = 'all';
   let currentWorksSort = 'due-desc';
 
   // Filtri Spese Compravendita
+  let purchaseViewMode = 'list'; // 'list' | 'store' | 'payment'
   let currentPurchaseSearchQuery = '';
   let currentPurchaseStore = 'all';
   let currentPurchasePayment = 'all';
+  let currentPurchaseStatus = 'all';
   let currentPurchaseSort = 'price-desc';
+
+  // Finanziamenti espansi
+  const expandedFinancingIds = new Set();
 
   // Stato sincronizzazione e UI
   let isPushing = false;
@@ -127,6 +135,10 @@
     // Filtri Materiali
     searchInput: document.getElementById('search-input'),
     searchClearBtn: document.getElementById('search-clear-btn'),
+    btnToggleMatFilters: document.getElementById('btn-toggle-mat-filters'),
+    matFiltersCollapse: document.getElementById('mat-filters-collapse'),
+    badgeMatActiveFilters: document.getElementById('badge-mat-active-filters'),
+    matViewSwitcher: document.getElementById('mat-view-switcher'),
     roomPills: document.querySelectorAll('#room-pills-container .filter-pill'),
     filterStore: document.getElementById('filter-store'),
     filterPayment: document.getElementById('filter-payment'),
@@ -134,23 +146,40 @@
     filterPriceRange: document.getElementById('filter-price-range'),
     filterStatus: document.getElementById('filter-status'),
     sortItems: document.getElementById('sort-items'),
+    matResultsSummary: document.getElementById('mat-results-summary'),
+    matActiveChips: document.getElementById('mat-active-chips'),
     btnResetFiltersMat: document.getElementById('btn-reset-filters-mat'),
 
     // Filtri Lavori
     searchWorksInput: document.getElementById('search-works-input'),
     searchWorksClearBtn: document.getElementById('search-works-clear-btn'),
+    btnToggleWorksFilters: document.getElementById('btn-toggle-works-filters'),
+    worksFiltersCollapse: document.getElementById('works-filters-collapse'),
+    badgeWorksActiveFilters: document.getElementById('badge-works-active-filters'),
+    worksViewSwitcher: document.getElementById('works-view-switcher'),
+    workerPillsContainer: document.getElementById('worker-pills-container'),
     filterWorksStatus: document.getElementById('filter-works-status'),
     filterWorksDue: document.getElementById('filter-works-due'),
     filterWorksWorker: document.getElementById('filter-works-worker'),
+    filterWorksPrice: document.getElementById('filter-works-price'),
     sortWorks: document.getElementById('sort-works'),
+    worksResultsSummary: document.getElementById('works-results-summary'),
+    worksActiveChips: document.getElementById('works-active-chips'),
     btnResetFiltersWorks: document.getElementById('btn-reset-filters-works'),
 
     // Filtri Spese Compravendita
     searchPurchaseInput: document.getElementById('search-purchase-input'),
     searchPurchaseClearBtn: document.getElementById('search-purchase-clear-btn'),
+    btnTogglePurchaseFilters: document.getElementById('btn-toggle-purchase-filters'),
+    purchaseFiltersCollapse: document.getElementById('purchase-filters-collapse'),
+    badgePurchaseActiveFilters: document.getElementById('badge-purchase-active-filters'),
+    purchaseViewSwitcher: document.getElementById('purchase-view-switcher'),
     filterPurchaseStore: document.getElementById('filter-purchase-store'),
     filterPurchasePayment: document.getElementById('filter-purchase-payment'),
+    filterPurchaseStatus: document.getElementById('filter-purchase-status'),
     sortPurchase: document.getElementById('sort-purchase'),
+    purchaseResultsSummary: document.getElementById('purchase-results-summary'),
+    purchaseActiveChips: document.getElementById('purchase-active-chips'),
     btnResetFiltersPurchase: document.getElementById('btn-reset-filters-purchase'),
 
     // Liste
@@ -649,6 +678,7 @@
 
   // --- RENDER GENERALE & CONTABILITÀ ---
   function renderAll() {
+    updateRoomPillsCounts();
     updateStoreFilterOptions();
     updateWorkerFilterOptions();
     updatePurchaseStoreFilterOptions();
@@ -879,32 +909,98 @@
     elements.statFinInterestTotal.textContent = formatCurrency(interestTotal);
   }
 
+  // --- HELPERS RICERCA & NORMALIZZAZIONE ---
+  function normText(s) {
+    return String(s || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+  }
+
+  function matchesSearchTokens(fields, query) {
+    const tokens = normText(query).split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return true;
+    const hay = normText(fields.filter(Boolean).join(' '));
+    return tokens.every(tk => hay.includes(tk));
+  }
+
+  function canonStoreName(raw) {
+    const st = String(raw || '').trim();
+    if (!st) return '';
+    const low = normText(st);
+    if (low.includes('brico')) return 'Brico Depôt';
+    if (low.includes('leroy')) return 'Leroy Merlin';
+    if (low === 'ikea' || low.startsWith('ikea ')) return 'IKEA';
+    if (low.includes('electro depot') || low.includes('electrodepot')) return 'Electro Depot';
+    if (low.includes('jysk')) return 'JYSK';
+    if (low.includes('bauhaus')) return 'Bauhaus';
+    if (low.includes('obramat') || low.includes('bricomart')) return 'Obramat / Bricomart';
+    if (low.includes('amazon')) return 'Amazon';
+    if (low.includes('conforama')) return 'Conforama';
+    if (low.includes('maisons')) return 'Maisons du Monde';
+    return st;
+  }
+
+  // --- CONTATORI & OPZIONI FILTRI ---
+  function updateRoomPillsCounts() {
+    if (!elements.roomPills || !elements.roomPills.length) return;
+    const matItems = getMaterialItems();
+    const labels = {
+      all: 'Tutte le stanze',
+      salone: '🛋️ Salone',
+      cucina: '🍳 Cucina',
+      bagno: '🚿 Bagno',
+      camera: '🛏️ Camera da letto',
+      corridoio: '🚪 Corridoio / Battiscopa',
+      terrazzo: '🪴 Terrazzo',
+      altro: '📦 Altro'
+    };
+    elements.roomPills.forEach(pill => {
+      const r = pill.dataset.room;
+      const cnt = r === 'all'
+        ? matItems.length
+        : matItems.filter(it => (it.room || '').toLowerCase() === r.toLowerCase()).length;
+      const base = labels[r] || r;
+      pill.innerHTML = `${base} <span class="pill-count">(${cnt})</span>`;
+    });
+  }
+
   // --- RENDER LISTA MATERIALI ---
   function updateStoreFilterOptions() {
     if (!elements.filterStore) return;
-    const currentVal = elements.filterStore.value;
-    const baseStores = ['Brico Depôt', 'Leroy Merlin', 'IKEA', 'Bauhaus', 'Obramat', 'Amazon', 'Conforama', 'Maisons du Monde'];
-    const customStores = new Set();
-    getMaterialItems().forEach(it => {
-      const st = (it.store || '').trim();
-      if (st && !baseStores.some(b => b.toLowerCase() === st.toLowerCase()) && st.toLowerCase() !== 'altro') {
-        customStores.add(st);
+    const currentVal = currentFilterStore || elements.filterStore.value || 'all';
+    const matItems = getMaterialItems();
+    const mainStores = ['Brico Depôt', 'Leroy Merlin', 'IKEA', 'Electro Depot', 'JYSK', 'Bauhaus', 'Obramat / Bricomart', 'Amazon', 'Conforama', 'Maisons du Monde'];
+
+    const counts = new Map();
+    let noStoreCount = 0;
+    let otherCount = 0;
+    matItems.forEach(it => {
+      const c = canonStoreName(it.store);
+      if (!c) { noStoreCount++; return; }
+      counts.set(c, (counts.get(c) || 0) + 1);
+      if (!mainStores.includes(c)) otherCount++;
+    });
+
+    let opts = `<option value="all">🏪 Tutti i negozi (${matItems.length})</option>`;
+    const icons = { 'Brico Depôt': '🔴 ', 'Electro Depot': '⚡ ', 'JYSK': '🛏️ ' };
+    mainStores.forEach(st => {
+      const cnt = counts.get(st) || 0;
+      if (cnt > 0 || ['Brico Depôt', 'Leroy Merlin', 'IKEA', 'Electro Depot', 'JYSK', 'Amazon'].includes(st)) {
+        opts += `<option value="${escapeHtml(st)}">${icons[st] || ''}${escapeHtml(st)} (${cnt})</option>`;
       }
     });
 
-    let opts = '<option value="all">🏪 Tutti i negozi</option>';
-    opts += '<option value="Brico Depôt">🔴 Brico Depôt</option>';
-    opts += '<option value="Leroy Merlin">Leroy Merlin</option>';
-    opts += '<option value="IKEA">IKEA</option>';
-    opts += '<option value="Bauhaus">Bauhaus</option>';
-    opts += '<option value="Obramat">Obramat / Bricomart</option>';
-    opts += '<option value="Amazon">Amazon</option>';
-    opts += '<option value="Conforama">Conforama</option>';
-    opts += '<option value="Maisons du Monde">Maisons du Monde</option>';
-    Array.from(customStores).sort().forEach(st => {
-      opts += `<option value="${escapeHtml(st)}">${escapeHtml(st)}</option>`;
+    const customStores = Array.from(counts.keys())
+      .filter(st => !mainStores.includes(st) && st.toLowerCase() !== 'altro')
+      .sort((a, b) => a.localeCompare(b, 'it'));
+    customStores.forEach(st => {
+      opts += `<option value="${escapeHtml(st)}">${escapeHtml(st)} (${counts.get(st)})</option>`;
     });
-    opts += '<option value="Altro">Altro negozio</option>';
+
+    if (noStoreCount > 0) opts += `<option value="__none__">— Senza negozio (${noStoreCount})</option>`;
+    if (otherCount > 0) opts += `<option value="Altro">Altro negozio (${otherCount})</option>`;
 
     elements.filterStore.innerHTML = opts;
     const validStore = Array.from(elements.filterStore.options).some(o => o.value === currentVal);
@@ -917,43 +1013,58 @@
   }
 
   function updateWorkerFilterOptions() {
-    if (!elements.filterWorksWorker) return;
-    const currentVal = elements.filterWorksWorker.value;
-    const workersSet = new Set();
+    const counts = new Map();
+    let noWorkerCount = 0;
     works.forEach(w => {
-      if (w.worker && w.worker.trim()) {
-        workersSet.add(w.worker.trim());
-      }
+      const wk = (w.worker || '').trim();
+      if (wk) counts.set(wk, (counts.get(wk) || 0) + 1);
+      else noWorkerCount++;
     });
+    const sortedWorkers = Array.from(counts.keys()).sort((a, b) => a.localeCompare(b, 'it'));
 
-    let opts = '<option value="all">👷‍♂️ Tutti i professionisti</option>';
-    Array.from(workersSet).sort().forEach(worker => {
-      opts += `<option value="${escapeHtml(worker)}">${escapeHtml(worker)}</option>`;
-    });
-    elements.filterWorksWorker.innerHTML = opts;
-    if (Array.from(workersSet).includes(currentVal)) {
-      elements.filterWorksWorker.value = currentVal;
-    } else {
-      elements.filterWorksWorker.value = 'all';
-      currentWorksWorker = 'all';
+    if (elements.filterWorksWorker) {
+      const currentVal = currentWorksWorker || elements.filterWorksWorker.value || 'all';
+      let opts = `<option value="all">👷‍♂️ Tutti i professionisti (${works.length})</option>`;
+      sortedWorkers.forEach(worker => {
+        opts += `<option value="${escapeHtml(worker)}">${escapeHtml(worker)} (${counts.get(worker)})</option>`;
+      });
+      if (noWorkerCount > 0) {
+        opts += `<option value="__none__">— Senza professionista (${noWorkerCount})</option>`;
+      }
+      elements.filterWorksWorker.innerHTML = opts;
+      const valid = Array.from(elements.filterWorksWorker.options).some(o => o.value === currentVal);
+      if (valid) elements.filterWorksWorker.value = currentVal;
+      else { elements.filterWorksWorker.value = 'all'; currentWorksWorker = 'all'; }
+    }
+
+    if (elements.workerPillsContainer) {
+      let pillsHtml = `<button type="button" class="filter-pill ${currentWorksWorker === 'all' ? 'active' : ''}" data-worker="all">Tutti <span class="pill-count">(${works.length})</span></button>`;
+      sortedWorkers.forEach(worker => {
+        pillsHtml += `<button type="button" class="filter-pill ${currentWorksWorker === worker ? 'active' : ''}" data-worker="${escapeHtml(worker)}">👷‍♂️ ${escapeHtml(worker)} <span class="pill-count">(${counts.get(worker)})</span></button>`;
+      });
+      if (noWorkerCount > 0) {
+        pillsHtml += `<button type="button" class="filter-pill ${currentWorksWorker === '__none__' ? 'active' : ''}" data-worker="__none__">Senza prof. <span class="pill-count">(${noWorkerCount})</span></button>`;
+      }
+      elements.workerPillsContainer.innerHTML = pillsHtml;
     }
   }
 
   function updatePurchaseStoreFilterOptions() {
     if (!elements.filterPurchaseStore) return;
-    const currentVal = elements.filterPurchaseStore.value;
-    const storesSet = new Set();
-    getPurchaseItems().forEach(it => {
+    const currentVal = currentPurchaseStore || elements.filterPurchaseStore.value || 'all';
+    const purItems = getPurchaseItems();
+    const counts = new Map();
+    purItems.forEach(it => {
       const st = (it.store || '').trim();
-      if (st) storesSet.add(st);
+      if (st) counts.set(st, (counts.get(st) || 0) + 1);
     });
 
-    let opts = '<option value="all">🏢 Tutti gli enti / fornitori</option>';
-    Array.from(storesSet).sort((a, b) => a.localeCompare(b, 'it')).forEach(st => {
-      opts += `<option value="${escapeHtml(st)}">${escapeHtml(st)}</option>`;
+    let opts = `<option value="all">🏢 Tutti gli enti / fornitori (${purItems.length})</option>`;
+    Array.from(counts.keys()).sort((a, b) => a.localeCompare(b, 'it')).forEach(st => {
+      opts += `<option value="${escapeHtml(st)}">${escapeHtml(st)} (${counts.get(st)})</option>`;
     });
     elements.filterPurchaseStore.innerHTML = opts;
-    if (Array.from(storesSet).includes(currentVal)) {
+    if (Array.from(counts.keys()).includes(currentVal)) {
       elements.filterPurchaseStore.value = currentVal;
     } else {
       elements.filterPurchaseStore.value = 'all';
@@ -961,123 +1072,260 @@
     }
   }
 
-  function hasActiveMaterialsFilters() {
-    return (currentFilterRoom !== 'all') ||
-           (currentFilterStore !== 'all') ||
-           (currentFilterPayment !== 'all') ||
-           (currentFilterPriority !== 'all') ||
-           (currentFilterPriceRange !== 'all') ||
-           (currentFilterStatus !== 'all') ||
-           (currentSearchQuery !== '');
+  function getActiveMaterialsFiltersList() {
+    const active = [];
+    if (currentSearchQuery) active.push({ key: 'search', label: `🔍 "${currentSearchQuery}"` });
+    if (currentFilterRoom !== 'all') active.push({ key: 'room', label: getRoomLabel(currentFilterRoom) });
+    if (currentFilterStore !== 'all') active.push({ key: 'store', label: `🏪 ${currentFilterStore === '__none__' ? 'Senza negozio' : currentFilterStore}` });
+    if (currentFilterPayment !== 'all') {
+      const mapP = { financed: '💳 Finanziato', financed_unlinked: '⚠️ Finanziati senza piano', to_pay: '⏳ Da pagare cash', paid_cash: '💵 Pagato cash' };
+      active.push({ key: 'payment', label: mapP[currentFilterPayment] || currentFilterPayment });
+    }
+    if (currentFilterStatus !== 'all') {
+      const mapS = { pending: '⏳ Da comprare', evaluating: '🤔 In valutazione', bought: '✅ Comprati' };
+      active.push({ key: 'status', label: mapS[currentFilterStatus] || currentFilterStatus });
+    }
+    if (currentFilterPriority !== 'all') active.push({ key: 'priority', label: `🏷️ ${currentFilterPriority}` });
+    if (currentFilterPriceRange !== 'all') {
+      const mapPr = { zero: '🆓 0 €', '0-50': '≤ 50 €', '50-150': '50-150 €', '150-300': '150-300 €', '300-600': '300-600 €', '600+': '> 600 €' };
+      active.push({ key: 'price', label: `💶 ${mapPr[currentFilterPriceRange] || currentFilterPriceRange}` });
+    }
+    return active;
   }
 
-  function hasActiveWorksFilters() {
-    return (currentWorksStatus !== 'all') ||
-           (currentWorksDue !== 'all') ||
-           (currentWorksWorker !== 'all') ||
-           (currentWorksSearchQuery !== '');
+  function getActiveWorksFiltersList() {
+    const active = [];
+    if (currentWorksSearchQuery) active.push({ key: 'search', label: `🔍 "${currentWorksSearchQuery}"` });
+    if (currentWorksWorker !== 'all') active.push({ key: 'worker', label: `👷‍♂️ ${currentWorksWorker === '__none__' ? 'Senza prof.' : currentWorksWorker}` });
+    if (currentWorksStatus !== 'all') {
+      const mapS = { pending: '⏳ Da iniziare', in_progress: '🔄 In corso', completed: '✅ Terminato' };
+      active.push({ key: 'status', label: mapS[currentWorksStatus] || currentWorksStatus });
+    }
+    if (currentWorksDue !== 'all') {
+      const mapD = { with_due: '⚠️ Con saldo dovuto', with_paid: '💵 Con acconto', fully_paid: '✅ Saldati 100%', zero_paid: '⏳ Senza acconto' };
+      active.push({ key: 'due', label: mapD[currentWorksDue] || currentWorksDue });
+    }
+    if (currentWorksPriceRange !== 'all') {
+      const mapPr = { '0-100': '≤ 100 €', '100-300': '100-300 €', '300+': '> 300 €' };
+      active.push({ key: 'price', label: `💶 ${mapPr[currentWorksPriceRange] || currentWorksPriceRange}` });
+    }
+    return active;
   }
 
-  function hasActivePurchaseFilters() {
-    return (currentPurchaseStore !== 'all') ||
-           (currentPurchasePayment !== 'all') ||
-           (currentPurchaseSearchQuery !== '');
+  function getActivePurchaseFiltersList() {
+    const active = [];
+    if (currentPurchaseSearchQuery) active.push({ key: 'search', label: `🔍 "${currentPurchaseSearchQuery}"` });
+    if (currentPurchaseStore !== 'all') active.push({ key: 'store', label: `🏢 ${currentPurchaseStore}` });
+    if (currentPurchasePayment !== 'all') {
+      const mapP = { paid_cash: '💵 Già pagate', to_pay: '⏳ Da saldare', financed: '💳 Finanziate' };
+      active.push({ key: 'payment', label: mapP[currentPurchasePayment] || currentPurchasePayment });
+    }
+    if (currentPurchaseStatus !== 'all') {
+      const mapS = { bought: '✅ Registrate', evaluating: '🤔 In verifica', pending: '⏳ In sospeso' };
+      active.push({ key: 'status', label: mapS[currentPurchaseStatus] || currentPurchaseStatus });
+    }
+    return active;
+  }
+
+  function hasActiveMaterialsFilters() { return getActiveMaterialsFiltersList().length > 0; }
+  function hasActiveWorksFilters() { return getActiveWorksFiltersList().length > 0; }
+  function hasActivePurchaseFilters() { return getActivePurchaseFiltersList().length > 0; }
+
+  function renderFilterFeedback(type, activeList, summaryText) {
+    const mapCfg = {
+      mat: { btn: elements.btnResetFiltersMat, badge: elements.badgeMatActiveFilters, toggle: elements.btnToggleMatFilters, chips: elements.matActiveChips, summary: elements.matResultsSummary },
+      works: { btn: elements.btnResetFiltersWorks, badge: elements.badgeWorksActiveFilters, toggle: elements.btnToggleWorksFilters, chips: elements.worksActiveChips, summary: elements.worksResultsSummary },
+      purchase: { btn: elements.btnResetFiltersPurchase, badge: elements.badgePurchaseActiveFilters, toggle: elements.btnTogglePurchaseFilters, chips: elements.purchaseActiveChips, summary: elements.purchaseResultsSummary }
+    }[type];
+    if (!mapCfg) return;
+    if (mapCfg.summary) mapCfg.summary.textContent = summaryText;
+    if (mapCfg.btn) mapCfg.btn.style.display = activeList.length > 0 ? 'inline-flex' : 'none';
+    if (mapCfg.badge) {
+      mapCfg.badge.textContent = String(activeList.length);
+      mapCfg.badge.style.display = activeList.length > 0 ? 'inline-block' : 'none';
+    }
+    if (mapCfg.toggle) mapCfg.toggle.classList.toggle('has-active', activeList.length > 0);
+    if (mapCfg.chips) {
+      mapCfg.chips.innerHTML = activeList.map(c =>
+        `<button type="button" class="filter-chip" data-clear-${type}="${escapeHtml(c.key)}" title="Rimuovi filtro">${escapeHtml(c.label)} ✕</button>`
+      ).join('');
+    }
   }
 
   function updateResetButtonsVisibility() {
-    if (elements.btnResetFiltersMat) {
-      elements.btnResetFiltersMat.style.display = hasActiveMaterialsFilters() ? 'inline-flex' : 'none';
-    }
-
-    if (elements.btnResetFiltersWorks) {
-      elements.btnResetFiltersWorks.style.display = hasActiveWorksFilters() ? 'inline-flex' : 'none';
-    }
-
-    if (elements.btnResetFiltersPurchase) {
-      elements.btnResetFiltersPurchase.style.display = hasActivePurchaseFilters() ? 'inline-flex' : 'none';
-    }
+    if (elements.btnResetFiltersMat) elements.btnResetFiltersMat.style.display = hasActiveMaterialsFilters() ? 'inline-flex' : 'none';
+    if (elements.btnResetFiltersWorks) elements.btnResetFiltersWorks.style.display = hasActiveWorksFilters() ? 'inline-flex' : 'none';
+    if (elements.btnResetFiltersPurchase) elements.btnResetFiltersPurchase.style.display = hasActivePurchaseFilters() ? 'inline-flex' : 'none';
   }
 
   function getFilteredMaterials() {
     return getMaterialItems().filter(item => {
-      // 1. Stanza / Zona
       if (currentFilterRoom !== 'all') {
         if ((item.room || '').toLowerCase() !== currentFilterRoom.toLowerCase()) return false;
       }
-      // 2. Stato acquisto
       if (currentFilterStatus !== 'all') {
         if (item.status !== currentFilterStatus) return false;
       }
-      // 3. Pagamento
       if (currentFilterPayment !== 'all') {
-        if (item.paymentStatus !== currentFilterPayment) return false;
+        if (currentFilterPayment === 'financed_unlinked') {
+          if (item.paymentStatus !== 'financed' || item.financingId) return false;
+        } else if (item.paymentStatus !== currentFilterPayment) {
+          return false;
+        }
       }
-      // 4. Priorità
       if (currentFilterPriority !== 'all') {
         if ((item.priority || '').toLowerCase() !== currentFilterPriority.toLowerCase()) return false;
       }
-      // 5. Fascia di Prezzo
       if (currentFilterPriceRange !== 'all') {
         const itemPrice = (Number(item.price) || 0) * (Number(item.quantity) || 1);
+        if (currentFilterPriceRange === 'zero' && itemPrice > 0) return false;
         if (currentFilterPriceRange === '0-50' && itemPrice > 50) return false;
         if (currentFilterPriceRange === '50-150' && (itemPrice <= 50 || itemPrice > 150)) return false;
         if (currentFilterPriceRange === '150-300' && (itemPrice <= 150 || itemPrice > 300)) return false;
         if (currentFilterPriceRange === '300-600' && (itemPrice <= 300 || itemPrice > 600)) return false;
         if (currentFilterPriceRange === '600+' && itemPrice <= 600) return false;
       }
-      // 6. Negozio
       if (currentFilterStore !== 'all') {
-        const itemStore = (item.store || '').toLowerCase();
-        if (currentFilterStore === 'Altro') {
-          const known = ['brico depôt', 'bricodepot', 'leroy merlin', 'ikea', 'bauhaus', 'obramat', 'amazon', 'conforama', 'maisons du monde'];
-          if (known.some(k => itemStore.includes(k))) return false;
-        } else if (!itemStore.includes(currentFilterStore.toLowerCase())) {
-          return false;
+        const cStore = canonStoreName(item.store);
+        if (currentFilterStore === '__none__') {
+          if (cStore) return false;
+        } else if (currentFilterStore === 'Altro') {
+          const mainStores = ['Brico Depôt', 'Leroy Merlin', 'IKEA', 'Electro Depot', 'JYSK', 'Bauhaus', 'Obramat / Bricomart', 'Amazon', 'Conforama', 'Maisons du Monde'];
+          if (!cStore || mainStores.includes(cStore)) return false;
+        } else {
+          if (cStore !== currentFilterStore && normText(item.store) !== normText(currentFilterStore)) return false;
         }
       }
-      // 7. Ricerca testuale
       if (currentSearchQuery) {
-        const full = `${item.name} ${item.store} ${item.room} ${item.color} ${item.dimensions} ${item.financingName} ${item.notes}`.toLowerCase();
-        if (!full.includes(currentSearchQuery)) return false;
+        if (!matchesSearchTokens([item.name, item.store, item.room, item.color, item.dimensions, item.financingName, item.notes], currentSearchQuery)) {
+          return false;
+        }
       }
       return true;
     });
   }
 
+  function renderMaterialCard(item) {
+    const isBought = item.status === 'bought';
+    const isEvaluating = item.status === 'evaluating';
+    const unitPrice = Number(item.price) || 0;
+    const quantity = Number(item.quantity) || 1;
+    const totalPrice = unitPrice * quantity;
+
+    const roomClass = getRoomBadgeClass(item.room);
+    const roomLabel = getRoomLabel(item.room);
+    const priorityClass = getPriorityClass(item.priority);
+    const isBricoDepot = (item.store || '').toLowerCase().includes('brico');
+
+    let paymentBadge = '';
+    if (item.paymentStatus === 'financed') {
+      const finPlanName = item.financingName ? `: ${escapeHtml(item.financingName)}` : '';
+      paymentBadge = `<span class="tag-badge tag-payment-financed">💳 Finanziato${finPlanName}</span>`;
+    } else if (item.paymentStatus === 'paid_cash') {
+      paymentBadge = '<span class="tag-badge tag-payment-paid">💵 Pagato Cash</span>';
+    } else {
+      paymentBadge = '<span class="tag-badge tag-payment-topay">⏳ Da Pagare Cash</span>';
+    }
+
+    return `
+      <article class="item-card ${isBought ? 'is-bought' : ''} ${isEvaluating ? 'is-evaluating' : ''}" data-id="${item.id}">
+        <div class="item-header">
+          <div class="item-main-info">
+            <button class="btn-checkbox" data-action="toggle-bought" title="${isBought ? 'Segna come da comprare' : 'Segna come comprato'}">
+              ${isBought ? '✓' : ''}
+            </button>
+            <div class="item-title-wrap">
+              <span class="item-title-text">${escapeHtml(item.name)}</span>
+              <div class="item-tags-row">
+                <span class="tag-badge ${roomClass}">${roomLabel}</span>
+                ${item.store ? `<span class="tag-badge ${isBricoDepot ? 'tag-store-bricodepot' : 'tag-store'}">🏪 ${escapeHtml(item.store)}</span>` : ''}
+                ${paymentBadge}
+                <span class="tag-badge ${priorityClass}">● ${escapeHtml(item.priority || 'Media')}</span>
+                ${isBought ? '<span class="tag-badge tag-payment-paid">✅ Comprato</span>' : ''}
+                ${isEvaluating ? '<span class="tag-badge" style="background:#E0E7FF;color:#3730A3;">🤔 In dubbio</span>' : ''}
+              </div>
+            </div>
+          </div>
+
+          <div class="item-price-box">
+            <div class="item-price-main">${formatCurrency(totalPrice)}</div>
+            ${quantity > 1 ? `<div class="item-quantity-text">${quantity} × ${formatCurrency(unitPrice)}</div>` : ''}
+          </div>
+        </div>
+
+        ${item.paymentStatus === 'financed' ? `
+          <div class="item-financed-box">
+            <span>💳 <strong>Piano Rateale:</strong> ${escapeHtml(item.financingName || 'Non ancora associato a un piano')}</span>
+          </div>
+        ` : ''}
+
+        ${(item.dimensions || item.color) ? `
+          <div class="item-details-grid">
+            ${item.dimensions ? `<span class="detail-item">📐 <strong>Misura:</strong> ${escapeHtml(item.dimensions)}</span>` : ''}
+            ${item.color ? `<span class="detail-item">🎨 <strong>Colore:</strong> <span class="color-dot" style="background-color:${getColorStyle(item.color)}"></span> ${escapeHtml(item.color)}</span>` : ''}
+          </div>
+        ` : ''}
+
+        ${item.notes ? `
+          <div class="item-notes">
+            📝 ${escapeHtml(item.notes)}
+          </div>
+        ` : ''}
+
+        <div class="item-footer">
+          ${item.link ? `
+            <a href="${escapeHtml(item.link)}" target="_blank" rel="noopener noreferrer" class="item-link-btn">
+              🔗 Scheda Negozio
+            </a>
+          ` : '<span></span>'}
+
+          <div class="item-actions-btns">
+            <button class="btn-card-action" data-action="edit" title="Modifica materiale">✏️</button>
+            <button class="btn-card-action btn-delete" data-action="delete" title="Elimina materiale">🗑️</button>
+          </div>
+        </div>
+      </article>
+    `;
+  }
+
   function renderMaterialsList() {
     updateResetButtonsVisibility();
+    const allMat = getMaterialItems();
     const filtered = getFilteredMaterials();
     renderMaterialsSubmetrics(filtered);
 
+    const filteredTotal = filtered.reduce((s, it) => s + (Number(it.price) || 0) * (Number(it.quantity) || 1), 0);
+    const pendingInList = filtered.filter(it => it.status !== 'bought').length;
+    renderFilterFeedback(
+      'mat',
+      getActiveMaterialsFiltersList(),
+      `Mostrati ${filtered.length} di ${allMat.length} materiali (${pendingInList} da comprare) · Totale: ${formatCurrency(filteredTotal)}`
+    );
+
     // Ordinamento Materiali
+    const pOrder = { alta: 3, media: 2, bassa: 1 };
     filtered.sort((a, b) => {
       const priceA = (Number(a.price) || 0) * (Number(a.quantity) || 1);
       const priceB = (Number(b.price) || 0) * (Number(b.quantity) || 1);
 
+      if (currentSort === 'pending-first') {
+        const aDone = a.status === 'bought' ? 1 : 0;
+        const bDone = b.status === 'bought' ? 1 : 0;
+        if (aDone !== bDone) return aDone - bDone;
+        const diff = (pOrder[(b.priority || '').toLowerCase()] || 2) - (pOrder[(a.priority || '').toLowerCase()] || 2);
+        return diff !== 0 ? diff : priceB - priceA;
+      }
       if (currentSort === 'priority-desc') {
-        const pOrder = { 'alta': 3, 'media': 2, 'bassa': 1 };
         const diff = (pOrder[(b.priority || '').toLowerCase()] || 2) - (pOrder[(a.priority || '').toLowerCase()] || 2);
         if (diff !== 0) return diff;
         return priceB - priceA;
       }
-      if (currentSort === 'price-asc') {
-        return priceA - priceB;
-      }
-      if (currentSort === 'price-desc') {
-        return priceB - priceA;
-      }
-      if (currentSort === 'store-asc') {
-        return (a.store || '').localeCompare(b.store || '', 'it');
-      }
-      if (currentSort === 'room-asc') {
-        return (a.room || '').localeCompare(b.room || '', 'it');
-      }
-      if (currentSort === 'date-desc') {
-        return new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0);
-      }
-      if (currentSort === 'name-asc') {
-        return a.name.localeCompare(b.name, 'it');
-      }
+      if (currentSort === 'price-asc') return priceA - priceB;
+      if (currentSort === 'price-desc') return priceB - priceA;
+      if (currentSort === 'store-asc') return (a.store || '').localeCompare(b.store || '', 'it');
+      if (currentSort === 'room-asc') return (a.room || '').localeCompare(b.room || '', 'it');
+      if (currentSort === 'date-desc') return new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0);
+      if (currentSort === 'name-asc') return a.name.localeCompare(b.name, 'it');
       return 0;
     });
 
@@ -1086,7 +1334,7 @@
         <div class="empty-state">
           <div class="empty-state-icon">🛋️</div>
           <h3 class="empty-state-title">Nessun materiale trovato</h3>
-          <p class="empty-state-desc">Nessun articolo presente o corrispondente ai filtri. Aggiungine uno nuovo!</p>
+          <p class="empty-state-desc">Nessun articolo corrisponde ai filtri attuali. Prova ad azzerare i filtri o aggiungine uno nuovo!</p>
           <button class="btn btn-primary" id="btn-empty-add-mat">+ Aggiungi Materiale</button>
         </div>
       `;
@@ -1095,100 +1343,52 @@
       return;
     }
 
-    let html = '';
+    if (matViewMode === 'list') {
+      elements.itemsContainer.innerHTML = `<div class="cards-grid">${filtered.map(renderMaterialCard).join('')}</div>`;
+      return;
+    }
+
+    const groups = new Map();
     filtered.forEach(item => {
-      const isBought = item.status === 'bought';
-      const isEvaluating = item.status === 'evaluating';
-      const unitPrice = Number(item.price) || 0;
-      const quantity = Number(item.quantity) || 1;
-      const totalPrice = unitPrice * quantity;
-      
-      const roomClass = getRoomBadgeClass(item.room);
-      const roomLabel = getRoomLabel(item.room);
-      const priorityClass = getPriorityClass(item.priority);
-      const isBricoDepot = (item.store || '').toLowerCase().includes('brico');
-
-      let paymentBadge = '';
-      if (item.paymentStatus === 'financed') {
-        const finPlanName = item.financingName ? `: ${escapeHtml(item.financingName)}` : '';
-        paymentBadge = `<span class="tag-badge tag-payment-financed">💳 Finanziato${finPlanName}</span>`;
-      } else if (item.paymentStatus === 'paid_cash') {
-        paymentBadge = '<span class="tag-badge tag-payment-paid">💵 Pagato Cash</span>';
-      } else {
-        paymentBadge = '<span class="tag-badge tag-payment-topay">⏳ Da Pagare Cash</span>';
+      let gKey = '';
+      if (matViewMode === 'store') gKey = canonStoreName(item.store) || '— Senza negozio';
+      else if (matViewMode === 'room') gKey = getRoomLabel(item.room);
+      else if (matViewMode === 'payment') {
+        gKey = item.paymentStatus === 'financed' ? '💳 Finanziati' : (item.paymentStatus === 'paid_cash' ? '💵 Pagati Cash' : '⏳ Da Pagare Cash');
       }
-
-      html += `
-        <article class="item-card ${isBought ? 'is-bought' : ''}" data-id="${item.id}">
-          <div class="item-header">
-            <div class="item-main-info">
-              <button class="btn-checkbox" data-action="toggle-bought" title="${isBought ? 'Segna come da comprare' : 'Segna come comprato'}">
-                ${isBought ? '✓' : ''}
-              </button>
-              <div class="item-title-wrap">
-                <span class="item-title-text">${escapeHtml(item.name)}</span>
-                <div class="item-tags-row">
-                  <span class="tag-badge ${roomClass}">${roomLabel}</span>
-                  ${item.store ? `<span class="tag-badge ${isBricoDepot ? 'tag-store-bricodepot' : 'tag-store'}">🏪 ${escapeHtml(item.store)}</span>` : ''}
-                  ${paymentBadge}
-                  <span class="tag-badge ${priorityClass}">● ${escapeHtml(item.priority || 'Media')}</span>
-                  ${isBought ? '<span class="tag-badge tag-payment-paid">✅ Comprato</span>' : ''}
-                  ${isEvaluating ? '<span class="tag-badge" style="background:#E0E7FF;color:#3730A3;">🤔 In dubbio</span>' : ''}
-                </div>
-              </div>
-            </div>
-            
-            <div class="item-price-box">
-              <div class="item-price-main">${formatCurrency(totalPrice)}</div>
-              ${quantity > 1 ? `<div class="item-quantity-text">${quantity} × ${formatCurrency(unitPrice)}</div>` : ''}
-            </div>
-          </div>
-
-          ${item.paymentStatus === 'financed' ? `
-            <div class="item-financed-box">
-              <span>💳 <strong>Piano Rateale:</strong> ${escapeHtml(item.financingName || 'Non ancora associato a un piano')}</span>
-            </div>
-          ` : ''}
-
-          ${(item.dimensions || item.color) ? `
-            <div class="item-details-grid">
-              ${item.dimensions ? `<span class="detail-item">📐 <strong>Misura:</strong> ${escapeHtml(item.dimensions)}</span>` : ''}
-              ${item.color ? `<span class="detail-item">🎨 <strong>Colore:</strong> <span class="color-dot" style="background-color:${getColorStyle(item.color)}"></span> ${escapeHtml(item.color)}</span>` : ''}
-            </div>
-          ` : ''}
-
-          ${item.notes ? `
-            <div class="item-notes">
-              📝 ${escapeHtml(item.notes)}
-            </div>
-          ` : ''}
-
-          <div class="item-footer">
-            ${item.link ? `
-              <a href="${escapeHtml(item.link)}" target="_blank" rel="noopener noreferrer" class="item-link-btn">
-                🔗 Scheda Negozio
-              </a>
-            ` : '<span></span>'}
-
-            <div class="item-actions-btns">
-              <button class="btn-card-action" data-action="edit" title="Modifica materiale">✏️</button>
-              <button class="btn-card-action btn-delete" data-action="delete" title="Elimina materiale">🗑️</button>
-            </div>
-          </div>
-        </article>
-      `;
+      if (!groups.has(gKey)) groups.set(gKey, []);
+      groups.get(gKey).push(item);
     });
 
-    elements.itemsContainer.innerHTML = html;
+    const sortedGroups = Array.from(groups.entries()).sort((a, b) => {
+      const sumA = a[1].reduce((s, x) => s + (Number(x.price) || 0) * (Number(x.quantity) || 1), 0);
+      const sumB = b[1].reduce((s, x) => s + (Number(x.price) || 0) * (Number(x.quantity) || 1), 0);
+      return sumB - sumA;
+    });
+
+    elements.itemsContainer.innerHTML = sortedGroups.map(([gName, list]) => {
+      const gSum = list.reduce((s, x) => s + (Number(x.price) || 0) * (Number(x.quantity) || 1), 0);
+      const icon = matViewMode === 'store' ? '🏪 ' : '';
+      return `
+        <section class="group-section">
+          <div class="group-header">
+            <span class="group-header-title">${icon}${escapeHtml(gName)}</span>
+            <div class="group-header-meta">
+              <span>${list.length} articoli</span>
+              <span class="group-header-total">${formatCurrency(gSum)}</span>
+            </div>
+          </div>
+          <div class="cards-grid">${list.map(renderMaterialCard).join('')}</div>
+        </section>
+      `;
+    }).join('');
   }
 
   // --- RENDER LISTA LAVORI ---
   function getFilteredWorks() {
     return works.filter(w => {
-      // 1. Stato avanzamento
       if (currentWorksStatus !== 'all' && w.status !== currentWorksStatus) return false;
 
-      // 2. Stato Pagamenti
       const concordato = Number(w.totalPrice) || 0;
       const pagato = Number(w.paidAmount) || 0;
       const dovuto = Math.max(0, concordato - pagato);
@@ -1198,18 +1398,92 @@
       if (currentWorksDue === 'fully_paid' && dovuto > 0) return false;
       if (currentWorksDue === 'zero_paid' && pagato > 0) return false;
 
-      // 3. Professionista / Impresa
       if (currentWorksWorker !== 'all') {
-        if ((w.worker || '').trim().toLowerCase() !== currentWorksWorker.toLowerCase()) return false;
+        const wk = (w.worker || '').trim();
+        if (currentWorksWorker === '__none__') {
+          if (wk) return false;
+        } else if (wk.toLowerCase() !== currentWorksWorker.toLowerCase()) {
+          return false;
+        }
       }
 
-      // 4. Ricerca testuale
+      if (currentWorksPriceRange !== 'all') {
+        if (currentWorksPriceRange === '0-100' && concordato > 100) return false;
+        if (currentWorksPriceRange === '100-300' && (concordato <= 100 || concordato > 300)) return false;
+        if (currentWorksPriceRange === '300+' && concordato <= 300) return false;
+      }
+
       if (currentWorksSearchQuery) {
-        const full = `${w.title} ${w.worker} ${w.notes}`.toLowerCase();
-        if (!full.includes(currentWorksSearchQuery)) return false;
+        if (!matchesSearchTokens([w.title, w.worker, w.notes], currentWorksSearchQuery)) return false;
       }
       return true;
     });
+  }
+
+  function renderWorkCard(work) {
+    const concordato = Number(work.totalPrice) || 0;
+    const pagato = Number(work.paidAmount) || 0;
+    const dovuto = Math.max(0, concordato - pagato);
+    const isCompleted = work.status === 'completed';
+    const isFullyPaid = dovuto === 0 && concordato > 0;
+
+    let statusBadge = '';
+    if (work.status === 'completed') {
+      statusBadge = '<span class="tag-badge" style="background:#ECFDF5; color:#065F46;">✅ Terminato</span>';
+    } else if (work.status === 'in_progress') {
+      statusBadge = '<span class="tag-badge" style="background:#EFF6FF; color:#1D4ED8;">🔄 In corso</span>';
+    } else {
+      statusBadge = '<span class="tag-badge" style="background:#FFFBEB; color:#92400E;">⏳ Da iniziare</span>';
+    }
+
+    return `
+      <article class="work-card ${isCompleted ? 'is-completed' : ''}" data-id="${work.id}">
+        <div class="work-header">
+          <div class="work-title-wrap">
+            <span class="work-title-text">${escapeHtml(work.title)}</span>
+            <div class="item-tags-row">
+              ${work.worker ? `<span class="tag-badge tag-store">👷‍♂️ ${escapeHtml(work.worker)}</span>` : ''}
+              ${statusBadge}
+              ${isFullyPaid ? '<span class="tag-badge tag-payment-paid">💰 Saldato al 100%</span>' : ''}
+            </div>
+          </div>
+        </div>
+
+        <div class="work-accounting-strip">
+          <div class="work-acc-col">
+            <span class="work-acc-label">Concordato</span>
+            <span class="work-acc-val">${formatCurrency(concordato)}</span>
+          </div>
+          <div class="work-acc-col">
+            <span class="work-acc-label">Già Pagato</span>
+            <span class="work-acc-val val-paid">${formatCurrency(pagato)}</span>
+          </div>
+          <div class="work-acc-col">
+            <span class="work-acc-label">Residuo Dovuto</span>
+            <span class="work-acc-val val-due">${formatCurrency(dovuto)}</span>
+          </div>
+        </div>
+
+        ${work.notes ? `
+          <div class="item-notes">
+            📝 ${escapeHtml(work.notes)}
+          </div>
+        ` : ''}
+
+        <div class="item-footer">
+          ${dovuto > 0 ? `
+            <button class="btn btn-secondary" style="font-size:0.8rem; padding: 6px 12px;" data-action="quick-pay">
+              💵 Registra Acconto / Salda
+            </button>
+          ` : '<span style="font-size:0.8rem; color:var(--success); font-weight:600;">✅ Completamente saldato</span>'}
+
+          <div class="item-actions-btns">
+            <button class="btn-card-action" data-action="edit-work" title="Modifica lavoro">✏️</button>
+            <button class="btn-card-action btn-delete" data-action="delete-work" title="Elimina lavoro">🗑️</button>
+          </div>
+        </div>
+      </article>
+    `;
   }
 
   function renderWorksList() {
@@ -1217,32 +1491,30 @@
     const filtered = getFilteredWorks();
     renderWorksSubmetrics(filtered);
 
-    // Ordinamento Lavori
+    const sumConc = filtered.reduce((s, w) => s + (Number(w.totalPrice) || 0), 0);
+    const sumDue = filtered.reduce((s, w) => s + Math.max(0, (Number(w.totalPrice) || 0) - (Number(w.paidAmount) || 0)), 0);
+    renderFilterFeedback(
+      'works',
+      getActiveWorksFiltersList(),
+      `Mostrati ${filtered.length} di ${works.length} lavori · Concordato: ${formatCurrency(sumConc)} · Residuo: ${formatCurrency(sumDue)}`
+    );
+
     filtered.sort((a, b) => {
       const concA = Number(a.totalPrice) || 0;
       const concB = Number(b.totalPrice) || 0;
       const dovutoA = Math.max(0, concA - (Number(a.paidAmount) || 0));
       const dovutoB = Math.max(0, concB - (Number(b.paidAmount) || 0));
 
-      if (currentWorksSort === 'due-desc') {
-        return dovutoB - dovutoA;
-      }
-      if (currentWorksSort === 'price-desc') {
-        return concB - concA;
-      }
-      if (currentWorksSort === 'price-asc') {
-        return concA - concB;
-      }
+      if (currentWorksSort === 'due-desc') return dovutoB - dovutoA || concB - concA;
+      if (currentWorksSort === 'price-desc') return concB - concA;
+      if (currentWorksSort === 'price-asc') return concA - concB;
       if (currentWorksSort === 'status') {
-        const sOrder = { 'in_progress': 1, 'pending': 2, 'completed': 3 };
+        const sOrder = { in_progress: 1, pending: 2, completed: 3 };
         return (sOrder[a.status] || 2) - (sOrder[b.status] || 2);
       }
-      if (currentWorksSort === 'date-desc') {
-        return new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0);
-      }
-      if (currentWorksSort === 'title-asc') {
-        return (a.title || '').localeCompare(b.title || '', 'it');
-      }
+      if (currentWorksSort === 'worker-asc') return (a.worker || '').localeCompare(b.worker || '', 'it');
+      if (currentWorksSort === 'date-desc') return new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0);
+      if (currentWorksSort === 'title-asc') return (a.title || '').localeCompare(b.title || '', 'it');
       return 0;
     });
 
@@ -1250,8 +1522,8 @@
       elements.worksContainer.innerHTML = `
         <div class="empty-state">
           <div class="empty-state-icon">🔨</div>
-          <h3 class="empty-state-title">Nessun lavoro registrato</h3>
-          <p class="empty-state-desc">Aggiungi i lavori di manodopera (cucina, battiscopa, idraulico...) e gestisci gli acconti!</p>
+          <h3 class="empty-state-title">Nessun lavoro trovato</h3>
+          <p class="empty-state-desc">Nessun intervento corrisponde ai filtri attuali oppure aggiungine uno nuovo!</p>
           <button class="btn btn-primary" id="btn-empty-add-work">+ Aggiungi Lavoro</button>
         </div>
       `;
@@ -1260,74 +1532,45 @@
       return;
     }
 
-    let html = '';
-    filtered.forEach(work => {
-      const concordato = Number(work.totalPrice) || 0;
-      const pagato = Number(work.paidAmount) || 0;
-      const dovuto = Math.max(0, concordato - pagato);
-      const isCompleted = work.status === 'completed';
-      const isFullyPaid = dovuto === 0 && concordato > 0;
+    if (worksViewMode === 'list') {
+      elements.worksContainer.innerHTML = `<div class="cards-grid">${filtered.map(renderWorkCard).join('')}</div>`;
+      return;
+    }
 
-      let statusBadge = '';
-      if (work.status === 'completed') {
-        statusBadge = '<span class="tag-badge" style="background:#ECFDF5; color:#065F46;">✅ Terminato</span>';
-      } else if (work.status === 'in_progress') {
-        statusBadge = '<span class="tag-badge" style="background:#EFF6FF; color:#1D4ED8;">🔄 In corso</span>';
-      } else {
-        statusBadge = '<span class="tag-badge" style="background:#FFFBEB; color:#92400E;">⏳ Da iniziare</span>';
+    const groups = new Map();
+    filtered.forEach(w => {
+      let gKey = '';
+      if (worksViewMode === 'worker') gKey = (w.worker || '').trim() || '— Senza professionista';
+      else if (worksViewMode === 'status') {
+        gKey = w.status === 'completed' ? '✅ Terminati' : (w.status === 'in_progress' ? '🔄 In corso' : '⏳ Da iniziare');
       }
-
-      html += `
-        <article class="work-card ${isCompleted ? 'is-completed' : ''}" data-id="${work.id}">
-          <div class="work-header">
-            <div class="work-title-wrap">
-              <span class="work-title-text">${escapeHtml(work.title)}</span>
-              <div class="item-tags-row">
-                ${work.worker ? `<span class="tag-badge tag-store">👷‍♂️ ${escapeHtml(work.worker)}</span>` : ''}
-                ${statusBadge}
-                ${isFullyPaid ? '<span class="tag-badge tag-payment-paid">💰 Saldato al 100%</span>' : ''}
-              </div>
-            </div>
-          </div>
-
-          <div class="work-accounting-strip">
-            <div class="work-acc-col">
-              <span class="work-acc-label">Concordato</span>
-              <span class="work-acc-val">${formatCurrency(concordato)}</span>
-            </div>
-            <div class="work-acc-col">
-              <span class="work-acc-label">Già Pagato</span>
-              <span class="work-acc-val val-paid">${formatCurrency(pagato)}</span>
-            </div>
-            <div class="work-acc-col">
-              <span class="work-acc-label">Residuo Dovuto</span>
-              <span class="work-acc-val val-due">${formatCurrency(dovuto)}</span>
-            </div>
-          </div>
-
-          ${work.notes ? `
-            <div class="item-notes">
-              📝 ${escapeHtml(work.notes)}
-            </div>
-          ` : ''}
-
-          <div class="item-footer">
-            ${dovuto > 0 ? `
-              <button class="btn btn-secondary" style="font-size:0.8rem; padding: 6px 12px;" data-action="quick-pay">
-                💵 Registra Acconto / Salda
-              </button>
-            ` : '<span style="font-size:0.8rem; color:var(--success); font-weight:600;">✅ Completamente saldato</span>'}
-
-            <div class="item-actions-btns">
-              <button class="btn-card-action" data-action="edit-work" title="Modifica lavoro">✏️</button>
-              <button class="btn-card-action btn-delete" data-action="delete-work" title="Elimina lavoro">🗑️</button>
-            </div>
-          </div>
-        </article>
-      `;
+      if (!groups.has(gKey)) groups.set(gKey, []);
+      groups.get(gKey).push(w);
     });
 
-    elements.worksContainer.innerHTML = html;
+    const sortedGroups = Array.from(groups.entries()).sort((a, b) => {
+      const sumA = a[1].reduce((s, x) => s + (Number(x.totalPrice) || 0), 0);
+      const sumB = b[1].reduce((s, x) => s + (Number(x.totalPrice) || 0), 0);
+      return sumB - sumA;
+    });
+
+    elements.worksContainer.innerHTML = sortedGroups.map(([gName, list]) => {
+      const gConc = list.reduce((s, x) => s + (Number(x.totalPrice) || 0), 0);
+      const gDue = list.reduce((s, x) => s + Math.max(0, (Number(x.totalPrice) || 0) - (Number(x.paidAmount) || 0)), 0);
+      const icon = worksViewMode === 'worker' ? '👷‍♂️ ' : '';
+      return `
+        <section class="group-section">
+          <div class="group-header">
+            <span class="group-header-title">${icon}${escapeHtml(gName)}</span>
+            <div class="group-header-meta">
+              <span>${list.length} lavori</span>
+              <span class="group-header-total">${formatCurrency(gConc)} (Res. ${formatCurrency(gDue)})</span>
+            </div>
+          </div>
+          <div class="cards-grid">${list.map(renderWorkCard).join('')}</div>
+        </section>
+      `;
+    }).join('');
   }
 
   // --- RENDER LISTA SPESE COMPRAVENDITA ---
@@ -1339,24 +1582,99 @@
       if (currentPurchasePayment !== 'all') {
         if ((item.paymentStatus || 'to_pay') !== currentPurchasePayment) return false;
       }
+      if (currentPurchaseStatus !== 'all') {
+        if ((item.status || 'pending') !== currentPurchaseStatus) return false;
+      }
       if (currentPurchaseSearchQuery) {
-        const full = `${item.name} ${item.store} ${item.notes}`.toLowerCase();
-        if (!full.includes(currentPurchaseSearchQuery)) return false;
+        if (!matchesSearchTokens([item.name, item.store, item.notes], currentPurchaseSearchQuery)) return false;
       }
       return true;
     });
   }
 
+  function renderPurchaseCard(item) {
+    const isBought = item.status === 'bought';
+    const isEvaluating = item.status === 'evaluating';
+    const unitPrice = Number(item.price) || 0;
+    const quantity = Number(item.quantity) || 1;
+    const totalPrice = unitPrice * quantity;
+    const displayTitle = String(item.name || '').replace(/^Spese compravendita\s*-\s*/i, '');
+
+    let paymentBadge = '';
+    if (item.paymentStatus === 'financed') {
+      paymentBadge = `<span class="tag-badge tag-payment-financed">💳 Finanziato</span>`;
+    } else if (item.paymentStatus === 'paid_cash') {
+      paymentBadge = '<span class="tag-badge tag-payment-paid">💵 Pagato</span>';
+    } else {
+      paymentBadge = '<span class="tag-badge tag-payment-topay">⏳ Da Saldare</span>';
+    }
+
+    return `
+      <article class="item-card ${isBought ? 'is-bought' : ''} ${isEvaluating ? 'is-evaluating' : ''}" data-id="${item.id}">
+        <div class="item-header">
+          <div class="item-main-info">
+            <button class="btn-checkbox" data-action="toggle-purchase-bought" title="${isBought ? 'Segna come in sospeso' : 'Segna come pagata / registrata'}">
+              ${isBought ? '✓' : ''}
+            </button>
+            <div class="item-title-wrap">
+              <span class="item-title-text">${escapeHtml(displayTitle || item.name)}</span>
+              <div class="item-tags-row">
+                <span class="tag-badge tag-room-compravendita">🏛️ Compravendita</span>
+                ${item.store ? `<span class="tag-badge tag-store">🏢 ${escapeHtml(item.store)}</span>` : ''}
+                ${paymentBadge}
+                ${isBought ? '<span class="tag-badge tag-payment-paid">✅ Registrata</span>' : ''}
+                ${isEvaluating ? '<span class="tag-badge" style="background:#E0E7FF;color:#3730A3;">🤔 In verifica</span>' : ''}
+              </div>
+            </div>
+          </div>
+
+          <div class="item-price-box">
+            <div class="item-price-main">${formatCurrency(totalPrice)}</div>
+            ${quantity > 1 ? `<div class="item-quantity-text">${quantity} × ${formatCurrency(unitPrice)}</div>` : ''}
+          </div>
+        </div>
+
+        ${item.notes ? `
+          <div class="item-notes">
+            📝 ${escapeHtml(item.notes)}
+          </div>
+        ` : ''}
+
+        <div class="item-footer">
+          ${item.link ? `
+            <a href="${escapeHtml(item.link)}" target="_blank" rel="noopener noreferrer" class="item-link-btn">
+              🔗 Documento / Link
+            </a>
+          ` : '<span></span>'}
+
+          <div class="item-actions-btns">
+            <button class="btn-card-action" data-action="edit-purchase" title="Modifica spesa">✏️</button>
+            <button class="btn-card-action btn-delete" data-action="delete-purchase" title="Elimina spesa">🗑️</button>
+          </div>
+        </div>
+      </article>
+    `;
+  }
+
   function renderPurchaseList() {
     updateResetButtonsVisibility();
+    const allPurchase = getPurchaseItems();
     const filtered = getFilteredPurchaseItems();
     renderPurchaseSubmetrics(filtered);
+
+    const purTotal = filtered.reduce((s, it) => s + (Number(it.price) || 0) * (Number(it.quantity) || 1), 0);
+    renderFilterFeedback(
+      'purchase',
+      getActivePurchaseFiltersList(),
+      `Mostrate ${filtered.length} di ${allPurchase.length} voci · Totale: ${formatCurrency(purTotal)}`
+    );
 
     filtered.sort((a, b) => {
       const priceA = (Number(a.price) || 0) * (Number(a.quantity) || 1);
       const priceB = (Number(b.price) || 0) * (Number(b.quantity) || 1);
       if (currentPurchaseSort === 'price-desc') return priceB - priceA;
       if (currentPurchaseSort === 'price-asc') return priceA - priceB;
+      if (currentPurchaseSort === 'store-asc') return (a.store || '').localeCompare(b.store || '', 'it');
       if (currentPurchaseSort === 'date-desc') return new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0);
       if (currentPurchaseSort === 'name-asc') return (a.name || '').localeCompare(b.name || '', 'it');
       return 0;
@@ -1378,72 +1696,44 @@
       return;
     }
 
-    let html = '';
-    filtered.forEach(item => {
-      const isBought = item.status === 'bought';
-      const isEvaluating = item.status === 'evaluating';
-      const unitPrice = Number(item.price) || 0;
-      const quantity = Number(item.quantity) || 1;
-      const totalPrice = unitPrice * quantity;
-      const displayTitle = String(item.name || '').replace(/^Spese compravendita\s*-\s*/i, '');
+    if (purchaseViewMode === 'list') {
+      elements.purchaseContainer.innerHTML = `<div class="cards-grid">${filtered.map(renderPurchaseCard).join('')}</div>`;
+      return;
+    }
 
-      let paymentBadge = '';
-      if (item.paymentStatus === 'financed') {
-        paymentBadge = `<span class="tag-badge tag-payment-financed">💳 Finanziato</span>`;
-      } else if (item.paymentStatus === 'paid_cash') {
-        paymentBadge = '<span class="tag-badge tag-payment-paid">💵 Pagato</span>';
-      } else {
-        paymentBadge = '<span class="tag-badge tag-payment-topay">⏳ Da Saldare</span>';
+    const groups = new Map();
+    filtered.forEach(it => {
+      let gKey = '';
+      if (purchaseViewMode === 'store') gKey = (it.store || '').trim() || '— Altro ente';
+      else if (purchaseViewMode === 'payment') {
+        gKey = it.paymentStatus === 'financed' ? '💳 Finanziate' : (it.paymentStatus === 'paid_cash' ? '💵 Già Pagate' : '⏳ Da Saldare');
       }
-
-      html += `
-        <article class="item-card ${isBought ? 'is-bought' : ''}" data-id="${item.id}">
-          <div class="item-header">
-            <div class="item-main-info">
-              <button class="btn-checkbox" data-action="toggle-purchase-bought" title="${isBought ? 'Segna come in sospeso' : 'Segna come pagata / registrata'}">
-                ${isBought ? '✓' : ''}
-              </button>
-              <div class="item-title-wrap">
-                <span class="item-title-text">${escapeHtml(displayTitle || item.name)}</span>
-                <div class="item-tags-row">
-                  <span class="tag-badge tag-room-compravendita">🏛️ Compravendita</span>
-                  ${item.store ? `<span class="tag-badge tag-store">🏢 ${escapeHtml(item.store)}</span>` : ''}
-                  ${paymentBadge}
-                  ${isBought ? '<span class="tag-badge tag-payment-paid">✅ Registrata</span>' : ''}
-                  ${isEvaluating ? '<span class="tag-badge" style="background:#E0E7FF;color:#3730A3;">🤔 In verifica</span>' : ''}
-                </div>
-              </div>
-            </div>
-
-            <div class="item-price-box">
-              <div class="item-price-main">${formatCurrency(totalPrice)}</div>
-              ${quantity > 1 ? `<div class="item-quantity-text">${quantity} × ${formatCurrency(unitPrice)}</div>` : ''}
-            </div>
-          </div>
-
-          ${item.notes ? `
-            <div class="item-notes">
-              📝 ${escapeHtml(item.notes)}
-            </div>
-          ` : ''}
-
-          <div class="item-footer">
-            ${item.link ? `
-              <a href="${escapeHtml(item.link)}" target="_blank" rel="noopener noreferrer" class="item-link-btn">
-                🔗 Documento / Link
-              </a>
-            ` : '<span></span>'}
-
-            <div class="item-actions-btns">
-              <button class="btn-card-action" data-action="edit-purchase" title="Modifica spesa">✏️</button>
-              <button class="btn-card-action btn-delete" data-action="delete-purchase" title="Elimina spesa">🗑️</button>
-            </div>
-          </div>
-        </article>
-      `;
+      if (!groups.has(gKey)) groups.set(gKey, []);
+      groups.get(gKey).push(it);
     });
 
-    elements.purchaseContainer.innerHTML = html;
+    const sortedGroups = Array.from(groups.entries()).sort((a, b) => {
+      const sumA = a[1].reduce((s, x) => s + (Number(x.price) || 0) * (Number(x.quantity) || 1), 0);
+      const sumB = b[1].reduce((s, x) => s + (Number(x.price) || 0) * (Number(x.quantity) || 1), 0);
+      return sumB - sumA;
+    });
+
+    elements.purchaseContainer.innerHTML = sortedGroups.map(([gName, list]) => {
+      const gSum = list.reduce((s, x) => s + (Number(x.price) || 0) * (Number(x.quantity) || 1), 0);
+      const icon = purchaseViewMode === 'store' ? '🏢 ' : '';
+      return `
+        <section class="group-section">
+          <div class="group-header">
+            <span class="group-header-title">${icon}${escapeHtml(gName)}</span>
+            <div class="group-header-meta">
+              <span>${list.length} voci</span>
+              <span class="group-header-total">${formatCurrency(gSum)}</span>
+            </div>
+          </div>
+          <div class="cards-grid">${list.map(renderPurchaseCard).join('')}</div>
+        </section>
+      `;
+    }).join('');
   }
 
   // --- RENDER LISTA FINANZIAMENTI ---
@@ -1462,7 +1752,7 @@
       return;
     }
 
-    let html = '';
+    let html = '<div class="cards-grid">';
     financings.forEach(fin => {
       const calc = calcFinancing(fin);
       const cap = calc.capital;
@@ -1471,8 +1761,12 @@
       const totalWithInt = calc.total;
       const interests = Math.max(0, totalWithInt - cap);
 
-      const linkedItems = calc.linked;
+      const linkedItems = calc.linked.slice().sort((a, b) =>
+        ((Number(b.price) || 0) * (Number(b.quantity) || 1)) - ((Number(a.price) || 0) * (Number(a.quantity) || 1))
+      );
       const linkedSum = calc.linkedSum;
+      const isExpanded = expandedFinancingIds.has(fin.id);
+      const previewItems = (linkedItems.length > 6 && !isExpanded) ? linkedItems.slice(0, 6) : linkedItems;
 
       html += `
         <article class="financing-card" data-id="${fin.id}">
@@ -1509,12 +1803,17 @@
               📦 Oggetti Inclusi (${linkedItems.length} - Tot. ${formatCurrency(linkedSum)}):
             </div>
             <div class="fin-items-list">
-              ${linkedItems.length > 0 ? linkedItems.map(it => `
+              ${previewItems.length > 0 ? previewItems.map(it => `
                 <span class="fin-item-pill">
                   ${escapeHtml(it.name)} (${formatCurrency((it.price || 0) * (it.quantity || 1))})
                 </span>
               `).join('') : '<span style="color:var(--text-muted); font-size:0.75rem;">Nessun articolo associato ancora. Modifica un materiale e assegnalo a questo finanziamento!</span>'}
             </div>
+            ${linkedItems.length > 6 ? `
+              <button type="button" class="fin-toggle-items" data-action="toggle-fin-items">
+                ${isExpanded ? '▲ Riduci elenco' : `▼ Mostra tutti i ${linkedItems.length} articoli`}
+              </button>
+            ` : ''}
           </div>
 
           ${fin.notes ? `
@@ -1535,6 +1834,7 @@
         </article>
       `;
     });
+    html += '</div>';
 
     elements.financingsContainer.innerHTML = html;
   }
@@ -2169,6 +2469,13 @@
       const fin = financings.find(f => f.id === finId);
       if (!fin) return;
 
+      if (e.target.closest('[data-action="toggle-fin-items"]')) {
+        if (expandedFinancingIds.has(finId)) expandedFinancingIds.delete(finId);
+        else expandedFinancingIds.add(finId);
+        renderFinancingsList();
+        return;
+      }
+
       if (e.target.closest('[data-action="edit-fin"]')) {
         openEditFinancingModal(fin);
         return;
@@ -2223,6 +2530,52 @@
       closeModal(elements.modalWorkPayment);
       onDataChangedByUser(wid);
     });
+
+    // Toggle pannelli filtri avanzati su mobile
+    [
+      [elements.btnToggleMatFilters, elements.matFiltersCollapse],
+      [elements.btnToggleWorksFilters, elements.worksFiltersCollapse],
+      [elements.btnTogglePurchaseFilters, elements.purchaseFiltersCollapse]
+    ].forEach(([btnEl, panelEl]) => {
+      if (btnEl && panelEl) {
+        btnEl.addEventListener('click', () => {
+          const open = panelEl.classList.toggle('is-open');
+          btnEl.classList.toggle('is-open', open);
+          btnEl.setAttribute('aria-expanded', String(open));
+        });
+      }
+    });
+
+    // Vista / Raggruppamento Materiali
+    if (elements.matViewSwitcher) {
+      elements.matViewSwitcher.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-mat-view]');
+        if (!b) return;
+        matViewMode = b.dataset.matView;
+        elements.matViewSwitcher.querySelectorAll('[data-mat-view]').forEach(p => p.classList.toggle('active', p === b));
+        renderMaterialsList();
+      });
+    }
+
+    // Rimozione singolo chip filtro Materiali
+    if (elements.matActiveChips) {
+      elements.matActiveChips.addEventListener('click', (e) => {
+        const chip = e.target.closest('[data-clear-mat]');
+        if (!chip) return;
+        const k = chip.dataset.clearMat;
+        if (k === 'search') { currentSearchQuery = ''; elements.searchInput.value = ''; elements.searchClearBtn.style.display = 'none'; }
+        if (k === 'room') {
+          currentFilterRoom = 'all';
+          elements.roomPills.forEach(p => p.classList.toggle('active', p.dataset.room === 'all'));
+        }
+        if (k === 'store') { currentFilterStore = 'all'; if (elements.filterStore) elements.filterStore.value = 'all'; }
+        if (k === 'payment') { currentFilterPayment = 'all'; if (elements.filterPayment) elements.filterPayment.value = 'all'; }
+        if (k === 'status') { currentFilterStatus = 'all'; if (elements.filterStatus) elements.filterStatus.value = 'all'; }
+        if (k === 'priority') { currentFilterPriority = 'all'; if (elements.filterPriority) elements.filterPriority.value = 'all'; }
+        if (k === 'price') { currentFilterPriceRange = 'all'; if (elements.filterPriceRange) elements.filterPriceRange.value = 'all'; }
+        renderMaterialsList();
+      });
+    }
 
     // Filtri Materiali
     elements.searchInput.addEventListener('input', () => {
@@ -2305,7 +2658,42 @@
       });
     }
 
-    // Filtri Lavori
+    // Vista / Pillole / Filtri Lavori
+    if (elements.worksViewSwitcher) {
+      elements.worksViewSwitcher.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-works-view]');
+        if (!b) return;
+        worksViewMode = b.dataset.worksView;
+        elements.worksViewSwitcher.querySelectorAll('[data-works-view]').forEach(p => p.classList.toggle('active', p === b));
+        renderWorksList();
+      });
+    }
+
+    if (elements.workerPillsContainer) {
+      elements.workerPillsContainer.addEventListener('click', (e) => {
+        const p = e.target.closest('[data-worker]');
+        if (!p) return;
+        currentWorksWorker = p.dataset.worker;
+        if (elements.filterWorksWorker) elements.filterWorksWorker.value = currentWorksWorker;
+        updateWorkerFilterOptions();
+        renderWorksList();
+      });
+    }
+
+    if (elements.worksActiveChips) {
+      elements.worksActiveChips.addEventListener('click', (e) => {
+        const chip = e.target.closest('[data-clear-works]');
+        if (!chip) return;
+        const k = chip.dataset.clearWorks;
+        if (k === 'search') { currentWorksSearchQuery = ''; elements.searchWorksInput.value = ''; elements.searchWorksClearBtn.style.display = 'none'; }
+        if (k === 'worker') { currentWorksWorker = 'all'; if (elements.filterWorksWorker) elements.filterWorksWorker.value = 'all'; updateWorkerFilterOptions(); }
+        if (k === 'status') { currentWorksStatus = 'all'; if (elements.filterWorksStatus) elements.filterWorksStatus.value = 'all'; }
+        if (k === 'due') { currentWorksDue = 'all'; if (elements.filterWorksDue) elements.filterWorksDue.value = 'all'; }
+        if (k === 'price') { currentWorksPriceRange = 'all'; if (elements.filterWorksPrice) elements.filterWorksPrice.value = 'all'; }
+        renderWorksList();
+      });
+    }
+
     elements.searchWorksInput.addEventListener('input', () => {
       currentWorksSearchQuery = elements.searchWorksInput.value.trim().toLowerCase();
       elements.searchWorksClearBtn.style.display = currentWorksSearchQuery ? 'block' : 'none';
@@ -2332,6 +2720,14 @@
     if (elements.filterWorksWorker) {
       elements.filterWorksWorker.addEventListener('change', () => {
         currentWorksWorker = elements.filterWorksWorker.value;
+        updateWorkerFilterOptions();
+        renderWorksList();
+      });
+    }
+
+    if (elements.filterWorksPrice) {
+      elements.filterWorksPrice.addEventListener('change', () => {
+        currentWorksPriceRange = elements.filterWorksPrice.value;
         renderWorksList();
       });
     }
@@ -2348,12 +2744,15 @@
         currentWorksStatus = 'all';
         currentWorksDue = 'all';
         currentWorksWorker = 'all';
+        currentWorksPriceRange = 'all';
         currentWorksSearchQuery = '';
         elements.searchWorksInput.value = '';
         elements.searchWorksClearBtn.style.display = 'none';
         if (elements.filterWorksStatus) elements.filterWorksStatus.value = 'all';
         if (elements.filterWorksDue) elements.filterWorksDue.value = 'all';
         if (elements.filterWorksWorker) elements.filterWorksWorker.value = 'all';
+        if (elements.filterWorksPrice) elements.filterWorksPrice.value = 'all';
+        updateWorkerFilterOptions();
         renderWorksList();
       });
     }
@@ -2455,6 +2854,29 @@
       });
     }
 
+    if (elements.purchaseViewSwitcher) {
+      elements.purchaseViewSwitcher.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-purchase-view]');
+        if (!b) return;
+        purchaseViewMode = b.dataset.purchaseView;
+        elements.purchaseViewSwitcher.querySelectorAll('[data-purchase-view]').forEach(p => p.classList.toggle('active', p === b));
+        renderPurchaseList();
+      });
+    }
+
+    if (elements.purchaseActiveChips) {
+      elements.purchaseActiveChips.addEventListener('click', (e) => {
+        const chip = e.target.closest('[data-clear-purchase]');
+        if (!chip) return;
+        const k = chip.dataset.clearPurchase;
+        if (k === 'search') { currentPurchaseSearchQuery = ''; elements.searchPurchaseInput.value = ''; elements.searchPurchaseClearBtn.style.display = 'none'; }
+        if (k === 'store') { currentPurchaseStore = 'all'; if (elements.filterPurchaseStore) elements.filterPurchaseStore.value = 'all'; }
+        if (k === 'payment') { currentPurchasePayment = 'all'; if (elements.filterPurchasePayment) elements.filterPurchasePayment.value = 'all'; }
+        if (k === 'status') { currentPurchaseStatus = 'all'; if (elements.filterPurchaseStatus) elements.filterPurchaseStatus.value = 'all'; }
+        renderPurchaseList();
+      });
+    }
+
     if (elements.filterPurchaseStore) {
       elements.filterPurchaseStore.addEventListener('change', () => {
         currentPurchaseStore = elements.filterPurchaseStore.value;
@@ -2465,6 +2887,13 @@
     if (elements.filterPurchasePayment) {
       elements.filterPurchasePayment.addEventListener('change', () => {
         currentPurchasePayment = elements.filterPurchasePayment.value;
+        renderPurchaseList();
+      });
+    }
+
+    if (elements.filterPurchaseStatus) {
+      elements.filterPurchaseStatus.addEventListener('change', () => {
+        currentPurchaseStatus = elements.filterPurchaseStatus.value;
         renderPurchaseList();
       });
     }
@@ -2480,11 +2909,13 @@
       elements.btnResetFiltersPurchase.addEventListener('click', () => {
         currentPurchaseStore = 'all';
         currentPurchasePayment = 'all';
+        currentPurchaseStatus = 'all';
         currentPurchaseSearchQuery = '';
         elements.searchPurchaseInput.value = '';
         elements.searchPurchaseClearBtn.style.display = 'none';
         if (elements.filterPurchaseStore) elements.filterPurchaseStore.value = 'all';
         if (elements.filterPurchasePayment) elements.filterPurchasePayment.value = 'all';
+        if (elements.filterPurchaseStatus) elements.filterPurchaseStatus.value = 'all';
         renderPurchaseList();
       });
     }
@@ -2825,7 +3256,7 @@
   function setupPWA() {
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=6.1', { updateViaCache: 'none' }).then((reg) => {
+        navigator.serviceWorker.register('./sw.js?v=7.0', { updateViaCache: 'none' }).then((reg) => {
           reg.update(); // Forza l'aggiornamento immediato del service worker
         }).catch(() => {});
       });
