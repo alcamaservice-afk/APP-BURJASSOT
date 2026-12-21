@@ -1,13 +1,8 @@
 /**
- * CASA BURJASSOT - Progressive Web App (Versione 5.5: sincronizzazione SICURA + finanziamenti automatici, a prova di perdita dati)
- * - Il telefono UNISCE i dati del foglio ai propri (vince la modifica piu' recente), non li sostituisce mai
- * - Un telefono con dati vuoti/vecchi non puo' piu' cancellare la lista degli altri
- * - Se il foglio ha perso dati che un telefono possiede ancora, il telefono li rimanda al foglio (auto-guarigione)
- * - Le modifiche non ancora confermate dal foglio restano "in sospeso" e vengono ritentate
- * (Versione precedente: Sincronizzazione Real-Time Anti-Cache & Multi-Device)
- * - Risolve definitivamente il caching del Service Worker e la sincronizzazione mobile/desktop
- * - Mostra l'orario esatto dell'ultimo aggiornamento online in cima
- * - Supporto Tombstones per impedire la ricomparsa degli elementi cancellati
+ * CASA BURJASSOT - Progressive Web App (Versione 6.1: sincronizzazione anti-duplicati + fonti allineate)
+ * - Il Google Sheet è la fonte autoritativa all'apertura quando non ci sono modifiche locali in sospeso (!dirty)
+ * - Traccia solo gli ID modificati offline (dirtyIds) così vecchie cache locali non possono mai ricreare righe rimosse
+ * - Deduplicazione automatica per ID su caricamento, pull e push + protezione anti-doppio-invio nei form
  */
 
 (function () {
@@ -20,6 +15,7 @@
   const STORAGE_FIN_KEY = 'burjassot_financings_v5';
   const STORAGE_TOMBSTONES_KEY = 'burjassot_tombstones_v5';
   const STORAGE_DIRTY_KEY = 'burjassot_dirty_v54';
+  const STORAGE_DIRTY_IDS_KEY = 'burjassot_dirty_ids_v61';
   const STORAGE_UNDELETE_KEY = 'burjassot_undelete_v54';
 
   // --- STATO APPLICAZIONE ---
@@ -27,10 +23,12 @@
   let works = [];
   let financings = [];
   let tombstones = new Set();
-  let undeleteQueue = new Set();   // ID da togliere dal cestino del foglio (ripristino backup)
+  let dirtyIds = new Set();        // solo gli ID modificati/creati localmente e non ancora confermati
+  let undeleteQueue = new Set();   // ID da togliere dal cestino del foglio (solo ripristino backup esplicito)
   let dirty = false;               // true = ci sono modifiche locali non ancora confermate dal foglio
   let changeCounter = 0;
   let hasPulledOnce = false;       // non si invia nulla al foglio prima di aver letto il foglio almeno una volta
+  let lastPullTimestamp = 0;
   let currentTab = 'materials'; // 'materials' | 'works' | 'purchase' | 'financings'
 
   // Filtri Materiali
@@ -305,13 +303,13 @@
       }
     }, 5000);
 
-    // RISVEGLIO ISTANTANEO: quando torni sull'app o cambi finestra, sincronizza subito!
+    // RISVEGLIO ISTANTANEO: quando torni sull'app o cambi finestra, sincronizza (con cooldown anti-raffica)!
     window.addEventListener('focus', () => {
-      if (!isAnyModalOpen) pullFromCloud({ silent: true });
+      if (!isAnyModalOpen && Date.now() - lastPullTimestamp > 1500) pullFromCloud({ silent: true });
     });
 
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && !isAnyModalOpen) {
+      if (!document.hidden && !isAnyModalOpen && Date.now() - lastPullTimestamp > 1500) {
         pullFromCloud({ silent: true });
       }
     });
@@ -320,26 +318,30 @@
   // --- CARICAMENTO & SALVATAGGIO LOCALE ---
   function loadLocalData() {
     try {
-      const rawI = localStorage.getItem(STORAGE_ITEMS_KEY);
-      items = rawI ? JSON.parse(rawI) : [];
-    } catch (e) { items = []; }
-
-    try {
-      const rawW = localStorage.getItem(STORAGE_WORKS_KEY);
-      works = rawW ? JSON.parse(rawW) : [];
-    } catch (e) { works = []; }
-
-    try {
-      const rawF = localStorage.getItem(STORAGE_FIN_KEY);
-      financings = rawF ? JSON.parse(rawF) : [];
-    } catch (e) { financings = []; }
-
-    try {
       const rawT = localStorage.getItem(STORAGE_TOMBSTONES_KEY);
       tombstones = new Set(rawT ? JSON.parse(rawT) : []);
     } catch (e) { tombstones = new Set(); }
 
+    try {
+      const rawI = localStorage.getItem(STORAGE_ITEMS_KEY);
+      items = dedupeById(rawI ? JSON.parse(rawI) : [], tombstones);
+    } catch (e) { items = []; }
+
+    try {
+      const rawW = localStorage.getItem(STORAGE_WORKS_KEY);
+      works = dedupeById(rawW ? JSON.parse(rawW) : [], tombstones);
+    } catch (e) { works = []; }
+
+    try {
+      const rawF = localStorage.getItem(STORAGE_FIN_KEY);
+      financings = dedupeById(rawF ? JSON.parse(rawF) : [], tombstones);
+    } catch (e) { financings = []; }
+
     try { dirty = localStorage.getItem(STORAGE_DIRTY_KEY) === '1'; } catch (e) { dirty = false; }
+    try {
+      const rawD = localStorage.getItem(STORAGE_DIRTY_IDS_KEY);
+      dirtyIds = new Set(rawD ? JSON.parse(rawD) : []);
+    } catch (e) { dirtyIds = new Set(); }
     try {
       const rawU = localStorage.getItem(STORAGE_UNDELETE_KEY);
       undeleteQueue = new Set(rawU ? JSON.parse(rawU) : []);
@@ -350,20 +352,33 @@
     dirty = !!v;
     try { localStorage.setItem(STORAGE_DIRTY_KEY, dirty ? '1' : '0'); } catch (e) { /* ignore */ }
   }
+  function saveDirtyIds() {
+    try { localStorage.setItem(STORAGE_DIRTY_IDS_KEY, JSON.stringify(Array.from(dirtyIds))); } catch (e) { /* ignore */ }
+  }
+  function markDirtyId(idOrList) {
+    const arr = Array.isArray(idOrList) ? idOrList : [idOrList];
+    arr.forEach(id => { if (id) dirtyIds.add(String(id)); });
+    saveDirtyIds();
+  }
   function saveUndeleteQueue() {
     try { localStorage.setItem(STORAGE_UNDELETE_KEY, JSON.stringify(Array.from(undeleteQueue))); } catch (e) { /* ignore */ }
   }
 
   function saveLocalStateOnly() {
+    items = dedupeById(items, tombstones);
+    works = dedupeById(works, tombstones);
+    financings = dedupeById(financings, tombstones);
     localStorage.setItem(STORAGE_ITEMS_KEY, JSON.stringify(items));
     localStorage.setItem(STORAGE_WORKS_KEY, JSON.stringify(works));
     localStorage.setItem(STORAGE_FIN_KEY, JSON.stringify(financings));
     localStorage.setItem(STORAGE_TOMBSTONES_KEY, JSON.stringify(Array.from(tombstones)));
+    saveDirtyIds();
   }
 
-  function onDataChangedByUser() {
+  function onDataChangedByUser(changedIds) {
     changeCounter++;
     setDirty(true);
+    if (changedIds) markDirtyId(changedIds);
     syncFinancingTotals();   // capitale / rata dei finanziamenti sempre allineati agli articoli
     saveLocalStateOnly();
     renderAll();
@@ -383,15 +398,35 @@
     const t = Date.parse(o && o.updatedAt);
     return Number.isFinite(t) ? t : 0;
   }
-  // Unisce due liste per ID: tiene tutto, e se un elemento esiste in entrambe vince il piu' recente.
-  // Gli ID locali bloccati (cancellati) vengono esclusi. I dati remoti del foglio attivo entrano sempre.
-  function mergeById(local, remote, blocked) {
+  // Deduplica una lista per ID mantenendo la voce con timestamp più recente
+  function dedupeById(list, blocked) {
     const out = new Map();
-    (local || []).forEach(o => { if (o && o.id && !blocked.has(o.id)) out.set(o.id, o); });
+    (Array.isArray(list) ? list : []).forEach(o => {
+      if (!o || !o.id) return;
+      const id = String(o.id);
+      if (blocked && blocked.has(id)) return;
+      const prev = out.get(id);
+      if (!prev || tsOf(o) >= tsOf(prev)) out.set(id, o);
+    });
+    return Array.from(out.values());
+  }
+  // Unisce i dati remoti con SOLO le modifiche locali effettive (evita che vecchie cache ricreino righe rimosse)
+  function mergeById(local, remote, blocked, onlyDirtySet) {
+    const out = new Map();
     (remote || []).forEach(r => {
       if (!r || !r.id) return;
-      const l = out.get(r.id);
-      if (!l || tsOf(r) >= tsOf(l)) out.set(r.id, r);
+      const id = String(r.id);
+      if (blocked && blocked.has(id)) return;
+      const prev = out.get(id);
+      if (!prev || tsOf(r) >= tsOf(prev)) out.set(id, r);
+    });
+    (local || []).forEach(o => {
+      if (!o || !o.id) return;
+      const id = String(o.id);
+      if (blocked && blocked.has(id)) return;
+      if (onlyDirtySet && !onlyDirtySet.has(id)) return;
+      const r = out.get(id);
+      if (!r || tsOf(o) > tsOf(r)) out.set(id, o);
     });
     return Array.from(out.values());
   }
@@ -406,12 +441,13 @@
     return new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   }
 
-  // 1. PULL (scarica dal Google Sheet e UNISCE ai dati locali)
+  // 1. PULL (scarica dal Google Sheet e aggiorna lo stato locale senza resuscitare dati vecchi)
   async function pullFromCloud(options = {}) {
     if (isPulling || isPushing) return;
     if (Date.now() - lastPushTimestamp < 2000) return;
 
     isPulling = true;
+    lastPullTimestamp = Date.now();
     let needsPush = false;
 
     try {
@@ -428,46 +464,48 @@
         // ID eliminati definitivamente sul foglio (cestino)
         const serverDeleted = new Set((data.deletedIds || []).map(String));
 
-        // Qualsiasi elemento presente nel foglio Google (remote) è VIVO e non deve essere bloccato!
-        const liveRemoteIds = new Set([
-          ...(data.items || []).map(i => i.id),
-          ...(data.works || []).map(w => w.id),
-          ...(data.financings || []).map(f => f.id)
-        ]);
-
-        liveRemoteIds.forEach(id => {
-          if (id) {
-            tombstones.delete(id);
-            if (serverDeleted.has(id)) {
-              serverDeleted.delete(id);
-              undeleteQueue.add(id);
-              needsPush = true;
-            }
+        // Un ID già confermato nel cestino del server non va mai ripristinato automaticamente
+        // (solo importBackupJson usa undeleteQueue esplicitamente)
+        const blocked = new Set(tombstones);
+        serverDeleted.forEach(id => {
+          if (!undeleteQueue.has(id)) {
+            blocked.add(id);
+            dirtyIds.delete(id);
           }
         });
+        // Se esiste una cancellazione locale in sospeso su un ID, il blocco locale resta attivo finché il push non va
+        dirtyIds.forEach(id => { if (tombstones.has(id)) dirtyIds.delete(id); });
 
-        const blocked = new Set(tombstones);
-        serverDeleted.forEach(id => { if (!undeleteQueue.has(id)) blocked.add(id); });
+        const hasLocalDirtyWork = dirty || dirtyIds.size > 0;
+        const onlyDirtySet = dirtyIds.size > 0 ? dirtyIds : null;
 
         const apply = (localArr, remoteArr) => {
-          if (!Array.isArray(remoteArr)) return localArr;
-          const merged = mergeById(localArr, remoteArr, blocked);
-          if (needsPushList(merged, remoteArr)) needsPush = true;
-          if (JSON.stringify(merged) !== JSON.stringify(localArr)) changed = true;
-          return merged;
+          if (!Array.isArray(remoteArr)) return dedupeById(localArr, blocked);
+          const next = hasLocalDirtyWork
+            ? mergeById(localArr, remoteArr, blocked, onlyDirtySet)
+            : dedupeById(remoteArr, blocked);
+          if (hasLocalDirtyWork && needsPushList(next, remoteArr)) needsPush = true;
+          if (JSON.stringify(next) !== JSON.stringify(localArr)) changed = true;
+          return next;
         };
         items = apply(items, data.items);
         works = apply(works, data.works);
         financings = apply(financings, data.financings);
 
-        // Eliminazioni locali confermate dal foglio: non servono piu'
+        // Eliminazioni locali già confermate sul foglio: non servono più
         serverDeleted.forEach(id => { if (tombstones.has(id)) tombstones.delete(id); });
         if (tombstones.size > 0) needsPush = true;       // eliminazione non ancora arrivata al foglio
         if (undeleteQueue.size > 0) needsPush = true;
 
         hasPulledOnce = true;
-        if (changed) {
+        if (!needsPush && dirty) {
+          dirtyIds.clear();
+          setDirty(false);
+        }
+        if (changed || needsPush) {
           saveLocalStateOnly();
+        }
+        if (changed) {
           renderAll();
         }
 
@@ -476,7 +514,6 @@
           pushPending = true;   // viene inviato nel blocco finally
           updateSyncBadge('syncing', 'Salvataggio sul foglio...');
         } else {
-          setDirty(false);
           updateSyncBadge('online', `Sincronizzato alle ${timeLabel()}`);
         }
         if (!options.silent) {
@@ -510,16 +547,18 @@
     lastPushTimestamp = Date.now();
     const startedAt = changeCounter;
     const sentUndelete = Array.from(undeleteQueue);
+    const sentTombstones = Array.from(tombstones);
+    const sentDirtyIds = Array.from(dirtyIds);
     updateSyncBadge('syncing', 'Salvataggio sul foglio...');
 
     try {
       const payload = {
         action: 'sync_all',
-        deletedIds: Array.from(tombstones),
+        deletedIds: sentTombstones,
         undeleteIds: sentUndelete,
-        items: items,
-        works: works,
-        financings: financings
+        items: dedupeById(items, tombstones),
+        works: dedupeById(works, tombstones),
+        financings: dedupeById(financings, tombstones)
       };
 
       const res = await fetch(DEFAULT_SYNC_URL, {
@@ -535,8 +574,10 @@
 
       if (data && data.status === 'success') {
         sentUndelete.forEach(id => undeleteQueue.delete(id));
+        sentDirtyIds.forEach(id => dirtyIds.delete(id));
         saveUndeleteQueue();
-        if (changeCounter === startedAt && tombstones.size === 0) setDirty(false);
+        saveDirtyIds();
+        if (changeCounter === startedAt && tombstones.size === 0 && dirtyIds.size === 0) setDirty(false);
         updateSyncBadge('online', `Sincronizzato alle ${timeLabel()}`);
         if (!options.silent) showToast('✅ Modifiche salvate sul Google Sheet!');
       } else if (data && data.status === 'error') {
@@ -662,7 +703,11 @@
           changed = true;
         }
       }
-      if (changed) { f.updatedAt = new Date().toISOString(); touched = true; }
+      if (changed) {
+        f.updatedAt = new Date().toISOString();
+        markDirtyId(f.id);
+        touched = true;
+      }
     });
     return touched;
   }
@@ -1556,6 +1601,7 @@
     items = [];
     works = [];
     financings = [];
+    dirtyIds.clear();
     undeleteQueue.clear();
     saveUndeleteQueue();
 
@@ -1619,7 +1665,12 @@
     );
     if (!secondConfirm) return;
 
-    matItems.forEach(it => { if (it && it.id) tombstones.add(it.id); });
+    matItems.forEach(it => {
+      if (it && it.id) {
+        tombstones.add(it.id);
+        dirtyIds.delete(it.id);
+      }
+    });
     items = items.filter(it => isPurchaseCostItem(it));
     closeModal(elements.modalSettings);
     onDataChangedByUser();
@@ -1644,7 +1695,12 @@
     );
     if (!secondConfirm) return;
 
-    works.forEach(w => { if (w && w.id) tombstones.add(w.id); });
+    works.forEach(w => {
+      if (w && w.id) {
+        tombstones.add(w.id);
+        dirtyIds.delete(w.id);
+      }
+    });
     works = [];
     closeModal(elements.modalSettings);
     onDataChangedByUser();
@@ -1874,6 +1930,7 @@
 
     elements.formItem.addEventListener('submit', (e) => {
       e.preventDefault();
+      if (!elements.modalItem.classList.contains('is-open')) return;
       const id = elements.itemIdInput.value || 'item-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6);
       const isExisting = items.some(it => it.id === id);
 
@@ -1918,7 +1975,7 @@
       }
 
       closeModal(elements.modalItem);
-      onDataChangedByUser();
+      onDataChangedByUser(id);
     });
 
     elements.itemsContainer.addEventListener('click', (e) => {
@@ -1932,7 +1989,7 @@
         item.status = item.status === 'bought' ? 'pending' : 'bought';
         item.updatedAt = new Date().toISOString();
         showToast(item.status === 'bought' ? '✅ Segnato come comprato!' : '⏳ Rimesso da comprare');
-        onDataChangedByUser();
+        onDataChangedByUser(itemId);
         return;
       }
 
@@ -1945,6 +2002,7 @@
       if (e.target.closest('[data-action="delete"]')) {
         if (confirm(`Vuoi eliminare definitivamente "${item.name}"?`)) {
           tombstones.add(itemId);
+          dirtyIds.delete(itemId);
           items = items.filter(it => it.id !== itemId);
           sendDirectDeleteGet(itemId);
           showToast('🗑️ Materiale eliminato');
@@ -1962,6 +2020,7 @@
 
     elements.formWork.addEventListener('submit', (e) => {
       e.preventDefault();
+      if (!elements.modalWork.classList.contains('is-open')) return;
       const id = elements.workIdInput.value || 'work-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6);
       const isExisting = works.some(w => w.id === id);
       const total = parsePrice(elements.workTotalPriceInput.value);
@@ -1990,7 +2049,7 @@
       }
 
       closeModal(elements.modalWork);
-      onDataChangedByUser();
+      onDataChangedByUser(id);
     });
 
     // Lavori Card Delegation
@@ -2012,6 +2071,7 @@
       if (e.target.closest('[data-action="delete-work"]')) {
         if (confirm(`Vuoi eliminare definitivamente il lavoro "${work.title}"?`)) {
           tombstones.add(workId);
+          dirtyIds.delete(workId);
           works = works.filter(w => w.id !== workId);
           sendDirectDeleteGet(workId);
           showToast('🗑️ Lavoro eliminato');
@@ -2039,6 +2099,7 @@
 
     elements.formFinancing.addEventListener('submit', (e) => {
       e.preventDefault();
+      if (!elements.modalFinancing.classList.contains('is-open')) return;
       const id = elements.finIdInput.value || 'fin-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6);
       const isExisting = financings.some(f => f.id === id);
 
@@ -2075,10 +2136,15 @@
 
       tombstones.delete(id);
 
+      const touchedIds = [id];
       if (isExisting) {
         financings = financings.map(f => f.id === id ? newFin : f);
         items.forEach(it => {
-          if (it.financingId === id) it.financingName = newFin.name;
+          if (it.financingId === id) {
+            it.financingName = newFin.name;
+            it.updatedAt = newFin.updatedAt;
+            touchedIds.push(it.id);
+          }
         });
         showToast('✏️ Finanziamento aggiornato!');
       } else {
@@ -2093,7 +2159,7 @@
         document.body.style.overflow = 'hidden';
         populateFinancingDropdown(id);
       }
-      onDataChangedByUser();
+      onDataChangedByUser(touchedIds);
     });
 
     elements.financingsContainer.addEventListener('click', (e) => {
@@ -2110,17 +2176,20 @@
       if (e.target.closest('[data-action="delete-fin"]')) {
         if (confirm(`Vuoi eliminare il finanziamento "${fin.name}"?`)) {
           tombstones.add(finId);
+          dirtyIds.delete(finId);
           financings = financings.filter(f => f.id !== finId);
+          const unlinkedIds = [];
           items.forEach(it => {
             if (it.financingId === finId) {
               it.financingId = '';
               it.financingName = '';
               it.updatedAt = new Date().toISOString();
+              unlinkedIds.push(it.id);
             }
           });
           sendDirectDeleteGet(finId);
           showToast('🗑️ Finanziamento eliminato');
-          onDataChangedByUser();
+          onDataChangedByUser(unlinkedIds);
         }
         return;
       }
@@ -2136,9 +2205,10 @@
       selectedWorkForPayment.dueAmount = 0;
       selectedWorkForPayment.status = 'completed';
       selectedWorkForPayment.updatedAt = new Date().toISOString();
+      const wid = selectedWorkForPayment.id;
       showToast('💰 Lavoro saldato al 100%!');
       closeModal(elements.modalWorkPayment);
-      onDataChangedByUser();
+      onDataChangedByUser(wid);
     });
 
     elements.btnConfirmWorkPay.addEventListener('click', () => {
@@ -2148,9 +2218,10 @@
       selectedWorkForPayment.dueAmount = Math.max(0, selectedWorkForPayment.totalPrice - selectedWorkForPayment.paidAmount);
       if (selectedWorkForPayment.dueAmount === 0) selectedWorkForPayment.status = 'completed';
       selectedWorkForPayment.updatedAt = new Date().toISOString();
+      const wid = selectedWorkForPayment.id;
       showToast('💵 Acconto registrato!');
       closeModal(elements.modalWorkPayment);
-      onDataChangedByUser();
+      onDataChangedByUser(wid);
     });
 
     // Filtri Materiali
@@ -2294,6 +2365,7 @@
     if (elements.formPurchase) {
       elements.formPurchase.addEventListener('submit', (e) => {
         e.preventDefault();
+        if (!elements.modalPurchase.classList.contains('is-open')) return;
         const id = elements.purchaseIdInput.value || 'item-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6);
         const isExisting = items.some(it => it.id === id);
 
@@ -2327,7 +2399,7 @@
         }
 
         closeModal(elements.modalPurchase);
-        onDataChangedByUser();
+        onDataChangedByUser(id);
       });
     }
 
@@ -2343,7 +2415,7 @@
           item.status = item.status === 'bought' ? 'pending' : 'bought';
           item.updatedAt = new Date().toISOString();
           showToast(item.status === 'bought' ? '✅ Spesa segnata come pagata/registrata!' : '⏳ Rimessa in sospeso');
-          onDataChangedByUser();
+          onDataChangedByUser(itemId);
           return;
         }
 
@@ -2355,6 +2427,7 @@
         if (e.target.closest('[data-action="delete-purchase"]')) {
           if (confirm(`Vuoi eliminare definitivamente "${item.name}"?`)) {
             tombstones.add(itemId);
+            dirtyIds.delete(itemId);
             items = items.filter(it => it.id !== itemId);
             sendDirectDeleteGet(itemId);
             showToast('🗑️ Spesa compravendita eliminata');
@@ -2726,11 +2799,12 @@
         [...impItems, ...impWorks, ...impFin].forEach(o => {
           tombstones.delete(o.id);
           undeleteQueue.add(o.id);
+          dirtyIds.add(o.id);
         });
         saveUndeleteQueue();
-        items = mergeById(items, impItems, new Set());
-        works = mergeById(works, impWorks, new Set());
-        financings = mergeById(financings, impFin, new Set());
+        items = mergeById(items, impItems, new Set(), null);
+        works = mergeById(works, impWorks, new Set(), null);
+        financings = mergeById(financings, impFin, new Set(), null);
 
         changeCounter++;
         setDirty(true);
@@ -2751,7 +2825,7 @@
   function setupPWA() {
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=6.0', { updateViaCache: 'none' }).then((reg) => {
+        navigator.serviceWorker.register('./sw.js?v=6.1', { updateViaCache: 'none' }).then((reg) => {
           reg.update(); // Forza l'aggiornamento immediato del service worker
         }).catch(() => {});
       });
