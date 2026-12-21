@@ -19,7 +19,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
 
   <!-- Stylesheet -->
-  <link rel="stylesheet" href="style.css?v=6.1">
+  <link rel="stylesheet" href="style.css?v=7.0">
   
   <!-- Auto-update Service Worker script -->
   <script>
@@ -45,7 +45,7 @@
       <div class="brand-section">
         <img src="icons/icon-192.png" alt="Burjassot Icon" class="brand-logo">
         <div>
-          <h1 class="brand-title">Casa Burjassot 🏠 <span style="font-size: 0.68rem; font-weight: 700; background: #22c55e; color: #fff; padding: 2px 7px; border-radius: 999px; vertical-align: middle; display: inline-block;">v6.1</span></h1>
+          <h1 class="brand-title">Casa Burjassot 🏠 <span style="font-size: 0.68rem; font-weight: 700; background: #22c55e; color: #fff; padding: 2px 7px; border-radius: 999px; vertical-align: middle; display: inline-block;">v7.0</span></h1>
           <span class="brand-subtitle" id="header-sync-caption">Sincronizzazione automatica attiva</span>
         </div>
       </div>
@@ -212,10 +212,24 @@
 
     <!-- 4. FILTRI MATERIALI -->
     <section class="search-filter-card" id="filters-materials-section">
-      <div class="search-box">
-        <span class="search-icon">🔍</span>
-        <input type="text" id="search-input" class="search-input" placeholder="Cerca elemento, negozio, colore, note..." autocomplete="off">
-        <button id="search-clear-btn" class="search-clear">✕</button>
+      <div class="filter-top-bar">
+        <div class="search-box">
+          <span class="search-icon">🔍</span>
+          <input type="text" id="search-input" class="search-input" placeholder="Cerca elemento, negozio, misure, colore, note..." autocomplete="off">
+          <button id="search-clear-btn" class="search-clear" title="Cancella ricerca">✕</button>
+        </div>
+        <button type="button" id="btn-toggle-mat-filters" class="btn-toggle-filters" aria-expanded="false">
+          🎛️ Filtri <span id="badge-mat-active-filters" class="filter-count-badge" style="display:none;">0</span>
+        </button>
+      </div>
+
+      <!-- Vista / Raggruppamento Materiali -->
+      <div class="view-switcher-row" id="mat-view-switcher">
+        <span class="view-label">Vista:</span>
+        <button type="button" class="view-pill active" data-mat-view="list">📋 Lista</button>
+        <button type="button" class="view-pill" data-mat-view="store">🏪 Per negozio</button>
+        <button type="button" class="view-pill" data-mat-view="room">🚪 Per stanza</button>
+        <button type="button" class="view-pill" data-mat-view="payment">💳 Per pagamento</button>
       </div>
 
       <div class="filter-pills-row" id="room-pills-container">
@@ -229,149 +243,210 @@
         <button class="filter-pill" data-room="altro">📦 Altro</button>
       </div>
 
-      <div class="filter-controls-row">
-        <!-- 1. Negozio (Brico Depôt 1°, Leroy Merlin 2°, IKEA 3°) -->
-        <select id="filter-store" class="select-control" title="Filtra per Negozio">
-          <option value="all">🏪 Tutti i negozi</option>
-          <option value="Brico Depôt">🔴 Brico Depôt</option>
-          <option value="Leroy Merlin">Leroy Merlin</option>
-          <option value="IKEA">IKEA</option>
-          <option value="Bauhaus">Bauhaus</option>
-          <option value="Obramat">Obramat / Bricomart</option>
-          <option value="Amazon">Amazon</option>
-          <option value="Conforama">Conforama</option>
-          <option value="Maisons du Monde">Maisons du Monde</option>
-          <option value="Altro">Altro negozio</option>
-        </select>
+      <div class="filter-collapsible" id="mat-filters-collapse">
+        <div class="filter-controls-row">
+          <!-- 1. Negozio -->
+          <select id="filter-store" class="select-control" title="Filtra per Negozio">
+            <option value="all">🏪 Tutti i negozi</option>
+          </select>
 
-        <!-- 2. Pagamento (Finanziato, Da pagare cash, Pagato cash) -->
-        <select id="filter-payment" class="select-control" title="Filtra per Pagamento">
-          <option value="all">💳 Tutti i pagamenti</option>
-          <option value="financed">💳 Finanziato</option>
-          <option value="to_pay">⏳ Da pagare cash</option>
-          <option value="paid_cash">💵 Già pagato cash</option>
-        </select>
+          <!-- 2. Pagamento -->
+          <select id="filter-payment" class="select-control" title="Filtra per Pagamento">
+            <option value="all">💳 Tutti i pagamenti</option>
+            <option value="financed">💳 Finanziato (tutti)</option>
+            <option value="financed_unlinked">⚠️ Finanziati senza piano</option>
+            <option value="to_pay">⏳ Da pagare cash</option>
+            <option value="paid_cash">💵 Già pagato cash</option>
+          </select>
 
-        <!-- 3. Priorità -->
-        <select id="filter-priority" class="select-control" title="Filtra per Priorità">
-          <option value="all">🏷️ Tutte le priorità</option>
-          <option value="Alta">🔴 Priorità Alta</option>
-          <option value="Media">🟡 Priorità Media</option>
-          <option value="Bassa">🟢 Priorità Bassa</option>
-        </select>
+          <!-- 3. Stato Acquisto -->
+          <select id="filter-status" class="select-control" title="Filtra per Stato">
+            <option value="all">📦 Tutti gli stati</option>
+            <option value="pending">⏳ Da comprare</option>
+            <option value="evaluating">🤔 In valutazione</option>
+            <option value="bought">✅ Già comprati</option>
+          </select>
 
-        <!-- 4. Fascia di Prezzo -->
-        <select id="filter-price-range" class="select-control" title="Filtra per Prezzo">
-          <option value="all">💶 Tutti i prezzi</option>
-          <option value="0-50">Fino a 50 €</option>
-          <option value="50-150">50 € - 150 €</option>
-          <option value="150-300">150 € - 300 €</option>
-          <option value="300-600">300 € - 600 €</option>
-          <option value="600+">Oltre 600 €</option>
-        </select>
+          <!-- 4. Priorità -->
+          <select id="filter-priority" class="select-control" title="Filtra per Priorità">
+            <option value="all">🏷️ Tutte le priorità</option>
+            <option value="Alta">🔴 Priorità Alta</option>
+            <option value="Media">🟡 Priorità Media</option>
+            <option value="Bassa">🟢 Priorità Bassa</option>
+          </select>
 
-        <!-- 5. Stato Acquisto -->
-        <select id="filter-status" class="select-control" title="Filtra per Stato">
-          <option value="all">📦 Tutti gli stati</option>
-          <option value="pending">⏳ Da comprare</option>
-          <option value="evaluating">🤔 In valutazione</option>
-          <option value="bought">✅ Già comprati</option>
-        </select>
+          <!-- 5. Fascia di Prezzo -->
+          <select id="filter-price-range" class="select-control" title="Filtra per Prezzo">
+            <option value="all">💶 Tutti i prezzi</option>
+            <option value="zero">🆓 Prezzo 0 € / da definire</option>
+            <option value="0-50">Fino a 50 €</option>
+            <option value="50-150">50 € - 150 €</option>
+            <option value="150-300">150 € - 300 €</option>
+            <option value="300-600">300 € - 600 €</option>
+            <option value="600+">Oltre 600 €</option>
+          </select>
 
-        <!-- 6. Ordinamento -->
-        <select id="sort-items" class="select-control" title="Ordina Materiali">
-          <option value="priority-desc">⚡ Ordina: Priorità (Alta prima)</option>
-          <option value="price-asc">💶 Ordina: Prezzo (crescente)</option>
-          <option value="price-desc">💰 Ordina: Prezzo (decrescente)</option>
-          <option value="store-asc">🏪 Ordina: Negozio (A - Z)</option>
-          <option value="room-asc">🚪 Ordina: Stanza / Zona</option>
-          <option value="date-desc">📅 Ordina: Più recenti</option>
-          <option value="name-asc">🔤 Ordina: Nome (A - Z)</option>
-        </select>
+          <!-- 6. Ordinamento -->
+          <select id="sort-items" class="select-control" title="Ordina Materiali">
+            <option value="priority-desc">⚡ Ordina: Priorità (Alta prima)</option>
+            <option value="pending-first">⏳ Ordina: Da comprare prima</option>
+            <option value="price-desc">💰 Ordina: Prezzo (decrescente)</option>
+            <option value="price-asc">💶 Ordina: Prezzo (crescente)</option>
+            <option value="store-asc">🏪 Ordina: Negozio (A - Z)</option>
+            <option value="room-asc">🚪 Ordina: Stanza / Zona</option>
+            <option value="date-desc">📅 Ordina: Più recenti</option>
+            <option value="name-asc">🔤 Ordina: Nome (A - Z)</option>
+          </select>
+        </div>
+      </div>
 
-        <!-- 7. Reset Filtri Materiali -->
-        <button id="btn-reset-filters-mat" class="btn-reset-filters" title="Azzera filtri materiali" style="display: none;">
-          🔄 Azzera filtri
-        </button>
+      <div class="filter-results-bar">
+        <span id="mat-results-summary" class="results-summary-text"></span>
+        <div class="filter-results-actions">
+          <div id="mat-active-chips" class="active-chips-row"></div>
+          <button id="btn-reset-filters-mat" class="btn-reset-filters" title="Azzera filtri materiali" style="display: none;">
+            🔄 Azzera tutto
+          </button>
+        </div>
       </div>
     </section>
 
     <!-- 5. FILTRI LAVORI -->
     <section class="search-filter-card" id="filters-works-section" style="display: none;">
-      <div class="search-box">
-        <span class="search-icon">🔍</span>
-        <input type="text" id="search-works-input" class="search-input" placeholder="Cerca lavoro (cucina, battiscopa, idraulico...)" autocomplete="off">
-        <button id="search-works-clear-btn" class="search-clear">✕</button>
-      </div>
-      <div class="filter-controls-row">
-        <!-- 1. Stato avanzamento lavori -->
-        <select id="filter-works-status" class="select-control" title="Filtra per Stato Avanzamento">
-          <option value="all">🔄 Tutti gli stati</option>
-          <option value="pending">⏳ Da iniziare</option>
-          <option value="in_progress">🔄 In corso</option>
-          <option value="completed">✅ Terminato</option>
-        </select>
-
-        <!-- 2. Stato pagamenti acconti -->
-        <select id="filter-works-due" class="select-control" title="Filtra per Pagamenti">
-          <option value="all">💰 Tutti i pagamenti</option>
-          <option value="with_due">⚠️ Con saldo dovuto</option>
-          <option value="with_paid">💵 Con acconto versato</option>
-          <option value="fully_paid">✅ Saldati al 100%</option>
-          <option value="zero_paid">⏳ Nessun acconto (0€)</option>
-        </select>
-
-        <!-- 3. Professionista / Impresa -->
-        <select id="filter-works-worker" class="select-control" title="Filtra per Professionista">
-          <option value="all">👷‍♂️ Tutti i professionisti</option>
-        </select>
-
-        <!-- 4. Ordinamento Lavori -->
-        <select id="sort-works" class="select-control" title="Ordina Lavori">
-          <option value="due-desc">⚠️ Ordina: Residuo dovuto (più alto)</option>
-          <option value="price-desc">💰 Ordina: Prezzo concordato (decrescente)</option>
-          <option value="price-asc">💶 Ordina: Prezzo concordato (crescente)</option>
-          <option value="status">🔄 Ordina: Stato avanzamento</option>
-          <option value="date-desc">📅 Ordina: Più recenti</option>
-          <option value="title-asc">🔤 Ordina: Titolo (A - Z)</option>
-        </select>
-
-        <!-- 5. Reset Filtri Lavori -->
-        <button id="btn-reset-filters-works" class="btn-reset-filters" title="Azzera filtri lavori" style="display: none;">
-          🔄 Azzera filtri
+      <div class="filter-top-bar">
+        <div class="search-box">
+          <span class="search-icon">🔍</span>
+          <input type="text" id="search-works-input" class="search-input" placeholder="Cerca lavoro, professionista, note..." autocomplete="off">
+          <button id="search-works-clear-btn" class="search-clear" title="Cancella ricerca">✕</button>
+        </div>
+        <button type="button" id="btn-toggle-works-filters" class="btn-toggle-filters" aria-expanded="false">
+          🎛️ Filtri <span id="badge-works-active-filters" class="filter-count-badge" style="display:none;">0</span>
         </button>
+      </div>
+
+      <div class="view-switcher-row" id="works-view-switcher">
+        <span class="view-label">Vista:</span>
+        <button type="button" class="view-pill active" data-works-view="list">📋 Lista</button>
+        <button type="button" class="view-pill" data-works-view="worker">👷‍♂️ Per professionista</button>
+        <button type="button" class="view-pill" data-works-view="status">🔄 Per stato</button>
+      </div>
+
+      <div class="filter-pills-row" id="worker-pills-container"></div>
+
+      <div class="filter-collapsible" id="works-filters-collapse">
+        <div class="filter-controls-row">
+          <!-- 1. Stato avanzamento lavori -->
+          <select id="filter-works-status" class="select-control" title="Filtra per Stato Avanzamento">
+            <option value="all">🔄 Tutti gli stati</option>
+            <option value="pending">⏳ Da iniziare</option>
+            <option value="in_progress">🔄 In corso</option>
+            <option value="completed">✅ Terminato</option>
+          </select>
+
+          <!-- 2. Stato pagamenti acconti -->
+          <select id="filter-works-due" class="select-control" title="Filtra per Pagamenti">
+            <option value="all">💰 Tutti i pagamenti</option>
+            <option value="with_due">⚠️ Con saldo dovuto</option>
+            <option value="with_paid">💵 Con acconto versato</option>
+            <option value="fully_paid">✅ Saldati al 100%</option>
+            <option value="zero_paid">⏳ Nessun acconto (0€)</option>
+          </select>
+
+          <!-- 3. Professionista / Impresa -->
+          <select id="filter-works-worker" class="select-control" title="Filtra per Professionista">
+            <option value="all">👷‍♂️ Tutti i professionisti</option>
+          </select>
+
+          <!-- 4. Fascia importo -->
+          <select id="filter-works-price" class="select-control" title="Filtra per Importo Concordato">
+            <option value="all">💶 Tutti gli importi</option>
+            <option value="0-100">Fino a 100 €</option>
+            <option value="100-300">100 € - 300 €</option>
+            <option value="300+">Oltre 300 €</option>
+          </select>
+
+          <!-- 5. Ordinamento Lavori -->
+          <select id="sort-works" class="select-control" title="Ordina Lavori">
+            <option value="due-desc">⚠️ Ordina: Residuo dovuto (più alto)</option>
+            <option value="price-desc">💰 Ordina: Prezzo concordato (decrescente)</option>
+            <option value="price-asc">💶 Ordina: Prezzo concordato (crescente)</option>
+            <option value="status">🔄 Ordina: Stato avanzamento</option>
+            <option value="worker-asc">👷‍♂️ Ordina: Professionista (A - Z)</option>
+            <option value="date-desc">📅 Ordina: Più recenti</option>
+            <option value="title-asc">🔤 Ordina: Titolo (A - Z)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="filter-results-bar">
+        <span id="works-results-summary" class="results-summary-text"></span>
+        <div class="filter-results-actions">
+          <div id="works-active-chips" class="active-chips-row"></div>
+          <button id="btn-reset-filters-works" class="btn-reset-filters" title="Azzera filtri lavori" style="display: none;">
+            🔄 Azzera tutto
+          </button>
+        </div>
       </div>
     </section>
 
     <!-- 5b. FILTRI SPESE COMPRAVENDITA -->
     <section class="search-filter-card" id="filters-purchase-section" style="display: none;">
-      <div class="search-box">
-        <span class="search-icon">🔍</span>
-        <input type="text" id="search-purchase-input" class="search-input" placeholder="Cerca spesa (agenzia, ITP, AJD, notaio, registro, gestoria, perizia...)" autocomplete="off">
-        <button id="search-purchase-clear-btn" class="search-clear">✕</button>
-      </div>
-      <div class="filter-controls-row">
-        <select id="filter-purchase-store" class="select-control" title="Filtra per Ente / Professionista">
-          <option value="all">🏢 Tutti gli enti / fornitori</option>
-        </select>
-
-        <select id="filter-purchase-payment" class="select-control" title="Filtra per Stato Pagamento">
-          <option value="all">💰 Tutti i pagamenti</option>
-          <option value="paid_cash">💵 Già pagate</option>
-          <option value="to_pay">⏳ Da saldare</option>
-          <option value="financed">💳 Finanziate</option>
-        </select>
-
-        <select id="sort-purchase" class="select-control" title="Ordina Spese Compravendita">
-          <option value="price-desc">💰 Ordina: Importo (decrescente)</option>
-          <option value="price-asc">💶 Ordina: Importo (crescente)</option>
-          <option value="date-desc">📅 Ordina: Più recenti</option>
-          <option value="name-asc">🔤 Ordina: Nome (A - Z)</option>
-        </select>
-
-        <button id="btn-reset-filters-purchase" class="btn-reset-filters" title="Azzera filtri compravendita" style="display: none;">
-          🔄 Azzera filtri
+      <div class="filter-top-bar">
+        <div class="search-box">
+          <span class="search-icon">🔍</span>
+          <input type="text" id="search-purchase-input" class="search-input" placeholder="Cerca spesa (agenzia, ITP, AJD, notaio, registro, gestoria, perizia...)" autocomplete="off">
+          <button id="search-purchase-clear-btn" class="search-clear" title="Cancella ricerca">✕</button>
+        </div>
+        <button type="button" id="btn-toggle-purchase-filters" class="btn-toggle-filters" aria-expanded="false">
+          🎛️ Filtri <span id="badge-purchase-active-filters" class="filter-count-badge" style="display:none;">0</span>
         </button>
+      </div>
+
+      <div class="view-switcher-row" id="purchase-view-switcher">
+        <span class="view-label">Vista:</span>
+        <button type="button" class="view-pill active" data-purchase-view="list">📋 Lista</button>
+        <button type="button" class="view-pill" data-purchase-view="store">🏢 Per ente / fornitore</button>
+        <button type="button" class="view-pill" data-purchase-view="payment">💰 Per pagamento</button>
+      </div>
+
+      <div class="filter-collapsible" id="purchase-filters-collapse">
+        <div class="filter-controls-row">
+          <select id="filter-purchase-store" class="select-control" title="Filtra per Ente / Professionista">
+            <option value="all">🏢 Tutti gli enti / fornitori</option>
+          </select>
+
+          <select id="filter-purchase-payment" class="select-control" title="Filtra per Stato Pagamento">
+            <option value="all">💰 Tutti i pagamenti</option>
+            <option value="paid_cash">💵 Già pagate</option>
+            <option value="to_pay">⏳ Da saldare</option>
+            <option value="financed">💳 Finanziate</option>
+          </select>
+
+          <select id="filter-purchase-status" class="select-control" title="Filtra per Stato Registrazione">
+            <option value="all">📋 Tutti gli stati</option>
+            <option value="bought">✅ Registrata / Pagata</option>
+            <option value="evaluating">🤔 In verifica</option>
+            <option value="pending">⏳ In sospeso</option>
+          </select>
+
+          <select id="sort-purchase" class="select-control" title="Ordina Spese Compravendita">
+            <option value="price-desc">💰 Ordina: Importo (decrescente)</option>
+            <option value="price-asc">💶 Ordina: Importo (crescente)</option>
+            <option value="store-asc">🏢 Ordina: Ente (A - Z)</option>
+            <option value="date-desc">📅 Ordina: Più recenti</option>
+            <option value="name-asc">🔤 Ordina: Nome (A - Z)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="filter-results-bar">
+        <span id="purchase-results-summary" class="results-summary-text"></span>
+        <div class="filter-results-actions">
+          <div id="purchase-active-chips" class="active-chips-row"></div>
+          <button id="btn-reset-filters-purchase" class="btn-reset-filters" title="Azzera filtri compravendita" style="display: none;">
+            🔄 Azzera tutto
+          </button>
+        </div>
       </div>
     </section>
 
@@ -435,6 +510,8 @@
                 <option value="Brico Depôt">
                 <option value="Leroy Merlin">
                 <option value="IKEA">
+                <option value="Electro Depot">
+                <option value="JYSK">
                 <option value="Bauhaus">
                 <option value="Obramat / Bricomart">
                 <option value="Amazon">
@@ -928,6 +1005,6 @@
   <div id="toast-container" class="toast-container"></div>
 
   <!-- Main JavaScript -->
-  <script src="app.js?v=6.1"></script>
+  <script src="app.js?v=7.0"></script>
 </body>
 </html>
