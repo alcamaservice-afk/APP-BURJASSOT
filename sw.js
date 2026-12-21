@@ -1,9 +1,9 @@
-const CACHE_NAME = 'burjassot-app-v6.0';
+const CACHE_NAME = 'burjassot-app-v6.1';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
-  './style.css?v=6.0',
-  './app.js?v=6.0',
+  './style.css?v=6.1',
+  './app.js?v=6.1',
   './manifest.json',
   './favicon.png',
   './apple-touch-icon.png',
